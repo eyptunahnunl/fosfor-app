@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "fosfor"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "pdfium-render",
  "quick-xml",
