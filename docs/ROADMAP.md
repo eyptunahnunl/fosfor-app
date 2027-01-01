@@ -27,7 +27,7 @@ Bitti: test belgelerinin metni doğru çıkıyor.
 ## 3. Dizin ve arama
 - [x] SQLite şeması ve sürüm numarası
 - [x] Türkçe sadeleştirme ve birim testleri
-- [ ] Ön ek araması, tırnakla tam ifade, eşleşen cümle
+- [x] Ön ek araması, tırnakla tam ifade, eşleşen cümle
 
 Bitti: "sozlesme" yazınca "Sözleşmesi" bulunuyor.
 

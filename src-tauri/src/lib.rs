@@ -1,7 +1,9 @@
+mod commands;
 pub mod extract;
 pub mod index;
 pub mod normalize;
 pub mod scan;
+pub mod snippet;
 
 use tauri::Manager;
 
@@ -22,8 +24,14 @@ pub fn run() {
             if let Ok(dir) = app.path().resource_dir() {
                 extract::init_pdfium(&dir.join("pdfium"));
             }
+            app.manage(commands::AppIndex::open(app.handle()));
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::search,
+            commands::preview,
+            commands::open_file
+        ])
         .run(tauri::generate_context!())
         .expect("Tauri uygulaması başlatılamadı");
 }

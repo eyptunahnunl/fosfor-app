@@ -3,13 +3,23 @@
 //! Dizin dosyası belgelerin metnini içerir, bu yüzden uygulamanın yerel veri
 //! klasöründe tutulmalıdır. Yolu bu modül seçmez, çağıran verir.
 
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 use crate::extract::{ExtractError, Page, PageKind};
-use crate::normalize::{is_combining_mark, normalize};
+use crate::normalize::{Term, is_combining_mark, normalize, parse_query};
+use crate::snippet::{Snippet, find_matches, snippets};
+
+/// Arama sonucunda dosya başına gösterilen parça sayısı.
+const SEARCH_SNIPPETS: usize = 3;
+/// Önizlemede gösterilen en çok parça. Binlerce eşleşme arayüzü yavaşlatır.
+const PREVIEW_SNIPPETS: usize = 500;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
@@ -98,7 +108,8 @@ impl From<rusqlite::Error> for IndexError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DocKind {
     Docx,
     Pdf,
@@ -133,6 +144,39 @@ pub struct Counts {
     /// Metni dizine girmiş dosyalar.
     pub indexed: u64,
     pub unreadable: u64,
+}
+
+/// Alanlar docs/ARCHITECTURE.md içindeki `SearchHit` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub file_id: i64,
+    pub path: String,
+    pub name: String,
+    pub kind: DocKind,
+    pub modified_ms: i64,
+    /// Metindeki eşleşme sayısı; adı eşleşen dosyada 0.
+    pub match_count: usize,
+    pub snippets: Vec<Snippet>,
+    pub name_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub hits: Vec<SearchHit>,
+    /// `limit` uygulanmadan önceki eşleşen dosya sayısı.
+    pub total: usize,
+    /// Dizindeki bütün dosyalar. Okunamayanlar da sayılır, çünkü adlarıyla aranırlar.
+    pub indexed: u64,
+}
+
+/// Metninde en az bir terim geçen dosya.
+#[derive(Default)]
+struct TextMatch {
+    /// bm25 toplamı; SQLite'ta daha küçük (daha eksi) olan daha iyi eşleşmedir.
+    score: f64,
+    page_ids: Vec<i64>,
 }
 
 pub struct Index {
@@ -274,6 +318,185 @@ impl Index {
         )?;
         Ok(counts)
     }
+
+    /// Terimlerin hepsi metninde veya adında geçen dosyaları bulur, en iyisi başta.
+    /// Terimler aynı sayfada olmak zorunda değildir: kullanıcı sayfa değil belge arar.
+    pub fn search(
+        &self,
+        query: &str,
+        kind: Option<DocKind>,
+        limit: usize,
+    ) -> Result<SearchResult, IndexError> {
+        let counts = self.counts()?;
+        let mut result = SearchResult {
+            hits: Vec::new(),
+            total: 0,
+            indexed: counts.indexed + counts.unreadable,
+        };
+        let terms = parse_query(query);
+        let Some(files) = self.files_with_all_terms(&terms)? else {
+            return Ok(result); // sorguda aranacak kelime yok
+        };
+        let mut text_matches = self.text_matches(&terms)?;
+
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, path, name, kind, modified_ms FROM files WHERE ?1 IS NULL OR kind = ?1",
+        )?;
+        let mut rows = statement.query([kind.map(doc_kind_name)])?;
+        while let Some(row) = rows.next()? {
+            let file_id = row.get(0)?;
+            if files.contains(&file_id) {
+                result.hits.push(SearchHit {
+                    file_id,
+                    path: row.get(1)?,
+                    name: row.get(2)?,
+                    kind: row.get(3)?,
+                    modified_ms: row.get(4)?,
+                    match_count: 0,
+                    snippets: Vec::new(),
+                    name_only: !text_matches.contains_key(&file_id),
+                });
+            }
+        }
+
+        // Önce metni eşleşenler (false < true), sonra iyi puan, sonra yeni dosya.
+        // Kimlik en sonda: her şey eşitse de sıra aramadan aramaya değişmesin.
+        result.hits.sort_by(|a, b| {
+            let score = |hit: &SearchHit| text_matches.get(&hit.file_id).map_or(0.0, |m| m.score);
+            a.name_only
+                .cmp(&b.name_only)
+                .then(score(a).total_cmp(&score(b)))
+                .then(Reverse(a.modified_ms).cmp(&Reverse(b.modified_ms)))
+                .then(a.file_id.cmp(&b.file_id))
+        });
+        result.total = result.hits.len();
+        result.hits.truncate(limit);
+
+        // Metinler yalnızca gösterilecek dosyalar için okunur.
+        for hit in &mut result.hits {
+            let Some(found) = text_matches.remove(&hit.file_id) else {
+                continue;
+            };
+            for page in self.load_pages(found.page_ids)? {
+                let matches = find_matches(&page.text, &terms);
+                hit.match_count += matches.len();
+                let room = SEARCH_SNIPPETS - hit.snippets.len();
+                hit.snippets.extend(snippets(&page, &matches, room));
+            }
+        }
+        Ok(result)
+    }
+
+    /// Belgedeki eşleşen bütün cümleler, belge sırasıyla; en çok `PREVIEW_SNIPPETS` tane.
+    pub fn preview(&self, file_id: i64, query: &str) -> Result<Vec<Snippet>, IndexError> {
+        let terms = parse_query(query);
+        let mut statement = self.conn.prepare_cached(
+            "SELECT number, kind, text FROM pages WHERE file_id = ?1 ORDER BY number",
+        )?;
+        let mut rows = statement.query([file_id])?;
+
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            let page = Page {
+                number: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+            };
+            let room = PREVIEW_SNIPPETS - result.len();
+            if room == 0 {
+                break;
+            }
+            result.extend(snippets(&page, &find_matches(&page.text, &terms), room));
+        }
+        Ok(result)
+    }
+
+    /// Dosyanın tam yolu; dizinde yoksa `None`.
+    pub fn file_path(&self, id: i64) -> Result<Option<String>, IndexError> {
+        let path = self
+            .conn
+            .query_row("SELECT path FROM files WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(path)
+    }
+
+    /// Her terimin dosyalarını ayrı bulup kesiştirir. Terim yoksa `None` döner.
+    fn files_with_all_terms(&self, terms: &[Term]) -> Result<Option<HashSet<i64>>, IndexError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT pages.file_id FROM pages_fts JOIN pages ON pages.id = pages_fts.rowid
+             WHERE pages_fts MATCH ?1
+             UNION
+             SELECT rowid FROM names_fts WHERE names_fts MATCH ?1",
+        )?;
+        let mut common: Option<HashSet<i64>> = None;
+        for term in terms {
+            let files: HashSet<i64> = statement
+                .query_map([match_expression(term)], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            common = Some(match common {
+                None => files,
+                Some(previous) => previous.intersection(&files).copied().collect(),
+            });
+        }
+        Ok(common)
+    }
+
+    /// Terimlerden en az biri geçen sayfalar, dosyalarına göre toplanmış.
+    fn text_matches(&self, terms: &[Term]) -> Result<HashMap<i64, TextMatch>, IndexError> {
+        let any_term: Vec<String> = terms.iter().map(match_expression).collect();
+        // `rank`, FTS5'in hazır bm25 puanıdır.
+        let mut statement = self.conn.prepare_cached(
+            "SELECT pages.file_id, pages.id, pages_fts.rank
+             FROM pages_fts JOIN pages ON pages.id = pages_fts.rowid
+             WHERE pages_fts MATCH ?1",
+        )?;
+        let mut rows = statement.query([any_term.join(" OR ")])?;
+        let mut files: HashMap<i64, TextMatch> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let found = files.entry(row.get(0)?).or_default();
+            found.page_ids.push(row.get(1)?);
+            found.score += row.get::<_, f64>(2)?;
+        }
+        Ok(files)
+    }
+
+    fn load_pages(&self, ids: Vec<i64>) -> Result<Vec<Page>, IndexError> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT number, kind, text FROM pages WHERE id = ?1")?;
+        let mut pages = Vec::new();
+        for id in ids {
+            pages.push(statement.query_row([id], |row| {
+                Ok(Page {
+                    number: row.get(0)?,
+                    kind: row.get(1)?,
+                    text: row.get(2)?,
+                })
+            })?);
+        }
+        pages.sort_by_key(|page| page.number);
+        Ok(pages)
+    }
+}
+
+/// Terimin FTS5 sorgu dilindeki karşılığı:
+/// `("alacak"* OR "alacag"*)` veya `"kira sozlesmesi"`.
+fn match_expression(term: &Term) -> String {
+    match term {
+        Term::Prefix(variants) => {
+            let parts: Vec<String> = variants.iter().map(|v| quoted(v) + "*").collect();
+            format!("({})", parts.join(" OR "))
+        }
+        Term::Phrase(words) => quoted(&words.join(" ")),
+    }
+}
+
+/// Çift tırnak içindeki metni FTS5 komut saymaz. İçerideki tırnak iki kez yazılarak
+/// kaçırılır; `parse_query` tırnak bırakmaz ama güvenlik ona bağlı olmasın.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// Dosya satırını ve aranabilir adını yazar, eski sayfalarını siler. Kimlik korunur;
@@ -340,6 +563,28 @@ fn doc_kind_name(kind: DocKind) -> &'static str {
         DocKind::Docx => "docx",
         DocKind::Pdf => "pdf",
         DocKind::Udf => "udf",
+    }
+}
+
+/// `row.get()` bu tanım sayesinde doğrudan `DocKind` döndürebilir.
+impl FromSql for DocKind {
+    fn column_result(value: ValueRef) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "docx" => Ok(DocKind::Docx),
+            "pdf" => Ok(DocKind::Pdf),
+            "udf" => Ok(DocKind::Udf),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
+impl FromSql for PageKind {
+    fn column_result(value: ValueRef) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "page" => Ok(PageKind::Page),
+            "paragraph" => Ok(PageKind::Paragraph),
+            _ => Err(FromSqlError::InvalidType),
+        }
     }
 }
 
@@ -647,5 +892,262 @@ mod tests {
     fn file_needs_an_existing_folder() {
         let mut index = Index::open_in_memory().unwrap();
         assert!(index.save_pages(&file(7, "/x/a.docx"), &[]).is_err());
+    }
+
+    // --- Arama ---
+
+    fn add(index: &mut Index, folder: i64, path: &str, texts: &[&str]) -> i64 {
+        index
+            .save_pages(&file(folder, path), &pages(texts))
+            .unwrap()
+    }
+
+    fn found_ids(index: &Index, query: &str) -> Vec<i64> {
+        let result = index.search(query, None, 100).unwrap();
+        result.hits.iter().map(|hit| hit.file_id).collect()
+    }
+
+    #[test]
+    fn search_finds_turkish_forms() {
+        let (mut index, folder) = index_with_folder();
+        let id = add(
+            &mut index,
+            folder,
+            "/belgeler/a.docx",
+            &["Giriş.", "Kira Sözleşmesi uyarınca alacağı ödenir."],
+        );
+        for query in ["sozlesme", "SÖZLEŞME", "alacak", "\"kira sözleşmesi\""] {
+            let result = index.search(query, None, 10).unwrap();
+            assert_eq!(result.hits.len(), 1, "{query}");
+            let hit = &result.hits[0];
+            assert_eq!((hit.file_id, hit.match_count), (id, 1));
+            assert!(!hit.name_only);
+            assert_eq!(hit.snippets[0].paragraph, Some(2));
+        }
+        // Tam ifade kelimenin yarısını kabul etmez, kelimeler yan yana olmalıdır.
+        assert!(found_ids(&index, "\"kira sozlesme\"").is_empty());
+        assert!(found_ids(&index, "\"kira alacagi\"").is_empty());
+    }
+
+    #[test]
+    fn all_terms_must_be_in_the_file_but_not_on_one_page() {
+        let (mut index, folder) = index_with_folder();
+        let both = add(&mut index, folder, "/belgeler/a.docx", &["kira", "tahliye"]);
+        add(&mut index, folder, "/belgeler/b.docx", &["kira"]);
+        // Bir terim metinde, öbürü adda.
+        let mixed = add(&mut index, folder, "/belgeler/Tahliye.docx", &["kira"]);
+
+        let mut ids = found_ids(&index, "kira tahliye");
+        ids.sort();
+        assert_eq!(ids, [both, mixed]);
+        let result = index.search("kira tahliye", None, 10).unwrap();
+        assert!(result.hits.iter().all(|hit| !hit.name_only));
+    }
+
+    #[test]
+    fn name_matches_come_last_and_include_unreadable_files() {
+        let (mut index, folder) = index_with_folder();
+        let scanned = index
+            .save_unreadable(
+                &FileInfo {
+                    modified_ms: 9_000,
+                    ..file(folder, "/belgeler/Kira taraması.pdf")
+                },
+                ExtractError::NoText,
+            )
+            .unwrap();
+        let text = add(&mut index, folder, "/belgeler/a.docx", &["kira"]);
+
+        let result = index.search("kira", None, 10).unwrap();
+        assert_eq!(found_ids(&index, "kira"), [text, scanned]);
+        let hit = &result.hits[1];
+        assert!(hit.name_only && hit.snippets.is_empty() && hit.match_count == 0);
+        assert_eq!((result.total, result.indexed), (2, 2));
+    }
+
+    #[test]
+    fn better_match_first_then_newer_file() {
+        let (mut index, folder) = index_with_folder();
+        let one = add(&mut index, folder, "/belgeler/a.docx", &["kira bir"]);
+        let newer = index
+            .save_pages(
+                &FileInfo {
+                    modified_ms: 5_000,
+                    ..file(folder, "/belgeler/b.docx")
+                },
+                &pages(&["kira iki"]),
+            )
+            .unwrap();
+        let many = add(
+            &mut index,
+            folder,
+            "/belgeler/c.docx",
+            &["kira üç", "kira dört", "kira beş", "kira altı"],
+        );
+        // bm25, terim belgelerin çoğunda geçerse puanı sıfıra yaklaştırır.
+        for i in 0..20 {
+            add(
+                &mut index,
+                folder,
+                &format!("/belgeler/x{i}.docx"),
+                &["dolgu metni"],
+            );
+        }
+
+        assert_eq!(found_ids(&index, "kira"), [many, newer, one]);
+        let result = index.search("kira", None, 10).unwrap();
+        assert_eq!(result.hits[0].match_count, 4);
+        assert_eq!(result.hits[0].snippets.len(), SEARCH_SNIPPETS);
+    }
+
+    #[test]
+    fn kind_is_filtered_before_the_limit() {
+        let (mut index, folder) = index_with_folder();
+        for i in 0..5 {
+            add(
+                &mut index,
+                folder,
+                &format!("/belgeler/{i}.docx"),
+                &["kira kira"],
+            );
+        }
+        let pdf = index
+            .save_pages(
+                &FileInfo {
+                    kind: DocKind::Pdf,
+                    ..file(folder, "/belgeler/a.pdf")
+                },
+                &pages(&["burada bir kez kira geçiyor"]),
+            )
+            .unwrap();
+
+        let result = index.search("kira", Some(DocKind::Pdf), 1).unwrap();
+        assert_eq!(result.hits[0].file_id, pdf);
+        assert_eq!((result.total, result.indexed), (1, 6));
+
+        let result = index.search("kira", None, 2).unwrap();
+        assert_eq!((result.hits.len(), result.total), (2, 6));
+    }
+
+    #[test]
+    fn special_characters_are_harmless() {
+        let (mut index, folder) = index_with_folder();
+        let id = add(&mut index, folder, "/belgeler/a.docx", &["kira and near"]);
+        for query in [
+            "",
+            "\"",
+            "\"\"",
+            "*",
+            "(",
+            ")",
+            "-",
+            "^",
+            ":",
+            "'",
+            ";",
+            "\0",
+            "\u{64B}",
+            "\"\u{64B}\"",
+            "AND",
+            "OR",
+            "NOT kira",
+            "NEAR(kira, 2)",
+            "text:kira",
+            "kira*",
+            "-kira",
+            "(kira",
+            "\"kira",
+            "kira\"*\"",
+            "{text}: kira",
+            "kira + near",
+            "' OR 1=1 --",
+            "%",
+            "📄",
+        ] {
+            let result = index.search(query, None, 10);
+            assert!(result.is_ok(), "{query:?}: {result:?}");
+            assert!(index.preview(id, query).is_ok());
+        }
+        // AND işlem değil, aranan kelimedir.
+        assert_eq!(found_ids(&index, "AND"), [id]);
+        assert_eq!(found_ids(&index, "-kira*"), [id]);
+        assert!(found_ids(&index, "NOT kira").is_empty());
+    }
+
+    #[test]
+    fn quotes_are_escaped_in_match_expressions() {
+        assert_eq!(quoted("a\"b"), "\"a\"\"b\"");
+        let terms = parse_query("alacak \"kira bedeli\"");
+        let expressions: Vec<String> = terms.iter().map(match_expression).collect();
+        assert_eq!(
+            expressions,
+            ["(\"alacak\"* OR \"alacag\"*)", "\"kira bedeli\""]
+        );
+    }
+
+    #[test]
+    fn preview_returns_all_sentences_up_to_a_limit() {
+        let (mut index, folder) = index_with_folder();
+        let id = add(&mut index, folder, "/belgeler/a.docx", &["kira"; 5]);
+        let found = index.preview(id, "kira").unwrap();
+        let numbers: Vec<_> = found.iter().map(|s| s.paragraph.unwrap()).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+
+        let long = add(&mut index, folder, "/belgeler/b.docx", &["kira"; 600]);
+        assert_eq!(index.preview(long, "kira").unwrap().len(), PREVIEW_SNIPPETS);
+        assert!(index.preview(999, "kira").unwrap().is_empty());
+    }
+
+    #[test]
+    fn file_path_by_id() {
+        let (mut index, folder) = index_with_folder();
+        let id = add(&mut index, folder, "/belgeler/a.docx", &[]);
+        assert_eq!(
+            index.file_path(id).unwrap().as_deref(),
+            Some("/belgeler/a.docx")
+        );
+        assert_eq!(index.file_path(999).unwrap(), None);
+    }
+
+    /// Uçtan uca: test belgelerini oku, dizine yaz, ara.
+    #[test]
+    fn fixtures_are_searchable() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        crate::extract::init_pdfium(&root.join("pdfium"));
+        let fixtures = root.join("tests/fixtures");
+        let (mut index, folder) = index_with_folder();
+        for (name, kind) in [
+            ("sozlesme.docx", DocKind::Docx),
+            ("tablo.docx", DocKind::Docx),
+            ("iki-sayfa.pdf", DocKind::Pdf),
+            ("taranmis.pdf", DocKind::Pdf),
+        ] {
+            let path = fixtures.join(name);
+            let info = FileInfo {
+                kind,
+                ..file(folder, path.to_str().unwrap())
+            };
+            match crate::extract::extractor_for(&path).unwrap().extract(&path) {
+                Ok(pages) => index.save_pages(&info, &pages).unwrap(),
+                Err(reason) => index.save_unreadable(&info, reason).unwrap(),
+            };
+        }
+        let names = |query: &str| -> Vec<String> {
+            let hits = index.search(query, None, 10).unwrap().hits;
+            let mut names: Vec<String> = hits.into_iter().map(|hit| hit.name).collect();
+            names.sort();
+            names
+        };
+
+        assert_eq!(names("sozlesme"), ["sozlesme.docx"]);
+        assert_eq!(names("alacak"), ["iki-sayfa.pdf", "sozlesme.docx"]);
+        assert_eq!(names("ikinci taksit"), ["tablo.docx"]);
+        assert_eq!(names("\"bilirkişi raporu\""), ["iki-sayfa.pdf"]);
+        assert_eq!(names("taranmış"), ["taranmis.pdf"]);
+
+        let hits = index.search("alacak", Some(DocKind::Pdf), 10).unwrap().hits;
+        let snippet = &hits[0].snippets[0];
+        assert_eq!((snippet.page, snippet.paragraph), (Some(2), None));
+        assert!(snippet.text.contains("işçilik alacağı hesaplanmıştır."));
     }
 }

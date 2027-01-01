@@ -33,6 +33,9 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 - Sorgu ön ek aramasıdır ve yumuşamayı kapsar (k→g, t→d, p→b): `alacak* OR alacag*`.
 - Tırnak içindeki sorgu tam ifade aramasıdır.
 - `"sozlesme"` yazınca `Sözleşmesi` bulunmalı.
+- Terimlerin hepsi aynı dosyada geçmelidir, aynı sayfada olmaları gerekmez. Dosya adı da sayılır: bir terim metinde, öbürü adda olabilir.
+- Sıra: önce metni eşleşenler (bm25 toplamı), sonra yalnızca adı eşleşenler; eşitlikte yeni değiştirilen önce.
+- Kelimenin tamamı vurgulanır. Parça, eşleşmenin geçtiği cümledir; 300 karakterden uzunsa eşleşmenin çevresi alınır.
 
 ## Dizin ve tarama
 
@@ -57,6 +60,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 | `extract/` | `Extractor` arayüzü; `docx.rs`, `pdf.rs`, `udf.rs` |
 | `normalize.rs` | Türkçe sadeleştirme ve sorgu üretimi |
 | `index.rs` | SQLite şeması, yazma, arama |
+| `snippet.rs` | Eşleşen kelimelerin ve cümlelerin özgün metinde bulunması |
 | `scan.rs` | Klasör tarama ve değişiklik karşılaştırma |
 | `commands.rs` | Arayüze açılan Tauri komutları |
 
@@ -118,7 +122,7 @@ interface UnreadableFile {
 | Komut | Parametre | Dönüş |
 | --- | --- | --- |
 | `search` | `query: string, kind: DocKind \| null, limit: number` | `SearchResult` |
-| `preview` | `fileId: number, query: string` | `Snippet[]` (belgedeki tüm eşleşmeler) |
+| `preview` | `fileId: number, query: string` | `Snippet[]` (belgedeki tüm eşleşmeler, en fazla 500 parça) |
 | `open_file` | `fileId: number` | `void` |
 | `list_folders` | | `Folder[]` |
 | `add_folder` | `path: string` | `Folder` |
