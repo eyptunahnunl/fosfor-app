@@ -27,6 +27,7 @@ Commit başlıklarında [Conventional Commits](https://www.conventionalcommits.o
 ```sh
 npm ci
 npm run build
+npm test
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
