@@ -87,7 +87,11 @@ interface SearchHit {
   nameOnly: boolean;    // yalnızca dosya adı eşleşti (örneğin taranmış PDF)
 }
 
-interface SearchResult { hits: SearchHit[]; total: number }
+interface SearchResult {
+  hits: SearchHit[];
+  total: number;   // limit uygulanmadan önceki eşleşen dosya sayısı
+  indexed: number; // dizindeki toplam dosya sayısı
+}
 
 interface Folder { id: number; path: string; available: boolean; fileCount: number }
 
@@ -107,7 +111,7 @@ interface UnreadableFile {
 
 | Komut | Parametre | Dönüş |
 | --- | --- | --- |
-| `search` | `query: string, limit: number` | `SearchResult` |
+| `search` | `query: string, kind: DocKind \| null, limit: number` | `SearchResult` |
 | `preview` | `fileId: number, query: string` | `Snippet[]` (belgedeki tüm eşleşmeler) |
 | `open_file` | `fileId: number` | `void` |
 | `list_folders` | | `Folder[]` |
@@ -116,5 +120,9 @@ interface UnreadableFile {
 | `scan_start` | | `void` |
 | `scan_status` | | `ScanStatus` |
 | `list_unreadable` | | `UnreadableFile[]` |
+
+`kind` doluysa yalnızca o türde aranır; süzme `limit` uygulanmadan önce yapılır. `hits` en iyi eşleşme başta olacak şekilde sıralı gelir; arayüz sırayı değiştirmez. Boş sorgu arayüzden gönderilmez.
+
+"Klasörde göster" bir Rust komutu değildir; arayüz `tauri-plugin-opener` eklentisinin `revealItemInDir` çağrısını `src/api.ts` üzerinden kullanır.
 
 Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater` ile arayüzden çağrılır.
