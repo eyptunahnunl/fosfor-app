@@ -18,7 +18,7 @@ Bitti: repo açık, test klasörü içinde.
 Bitti: kurulu 0.0.1, butonla 0.0.2'ye geçiyor.
 
 ## 2. Belge okuma
-- [ ] `Extractor` arayüzü ve docx okuyucu
+- [x] `Extractor` arayüzü ve docx okuyucu
 - [ ] PDF okuyucu, sayfa numarasıyla
 - [ ] UDF okuyucu
 
