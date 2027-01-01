@@ -44,7 +44,8 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 - Yeniden okunan dosyanın kimliği (`fileId`) değişmez. Okunamayan dosya da `files` içinde durur ve adıyla bulunur.
 - Açılışta boyut ve değiştirilme tarihi karşılaştırılır; yalnızca yeni ve değişen dosyalar okunur.
 - Erişilemeyen kök klasörün (örneğin çıkarılmış USB) kayıtları silinmez.
-- Dizin uygulamanın yerel veri klasöründe durur.
+- Dizin uygulamanın yerel veri klasöründe durur. Klasör macOS ve Linux'ta yalnızca kullanıcının kendisine açıktır (`0700`). Silinen metnin üstüne yazılır (`secure_delete`).
+- Okuyucuların sınırı: açılmış XML en çok 100 MiB, PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
 
 ## Güncelleme
 

@@ -10,6 +10,10 @@ use super::{ExtractError, Extractor, Page, PageKind};
 
 const VERSION: u32 = 1;
 
+/// Bir PDF'ten alınacak en çok karakter. Küçük bir PDF aynı içeriği binlerce sayfada
+/// yineleyip belleği doldurabilir. On bin sayfalık gerçek bir belge bile bunun altındadır.
+const MAX_TEXT_CHARS: usize = 50_000_000;
+
 /// Program boyunca tek pdfium vardır. `OnceLock` bir kez doldurulan kutudur;
 /// içindeki `None`, kütüphanenin yüklenemediğini gösterir.
 ///
@@ -46,11 +50,15 @@ impl Extractor for PdfExtractor {
     fn extract(&self, path: &Path) -> Result<Vec<Page>, ExtractError> {
         // `and_then`: "hiç yüklenmedi" ile "yüklenemedi" durumlarını tek `None` yapar.
         let pdfium = PDFIUM.get().and_then(Option::as_ref);
-        extract_with(pdfium, path)
+        extract_with(pdfium, path, MAX_TEXT_CHARS)
     }
 }
 
-fn extract_with(pdfium: Option<&Mutex<Pdfium>>, path: &Path) -> Result<Vec<Page>, ExtractError> {
+fn extract_with(
+    pdfium: Option<&Mutex<Pdfium>>,
+    path: &Path,
+    max_chars: usize,
+) -> Result<Vec<Page>, ExtractError> {
     let pdfium = pdfium.ok_or(ExtractError::Io)?;
     // Kilit işlev bitene kadar tutulur; belge de kilit açılmadan önce kapanır.
     // Önceki bir PDF panikle yarıda kaldıysa kilit "zehirli" sayılır. Her PDF kendi
@@ -60,11 +68,14 @@ fn extract_with(pdfium: Option<&Mutex<Pdfium>>, path: &Path) -> Result<Vec<Page>
 
     let mut pages = Vec::new();
     let mut broken_page = false;
+    let mut chars_left = max_chars;
     for (index, number) in (0..document.pages().len()).zip(1..) {
-        match page_text(&document, index) {
+        match page_text(&document, index, &mut chars_left) {
+            // Sınırı aşan belge, öbür okuyucularda olduğu gibi bozuk sayılır.
+            Ok(None) => return Err(ExtractError::Corrupt),
             // Boş sayfa atlanır ama numarası korunur: kullanıcı PDF'te o sayfayı açar.
-            Ok(text) if text.trim().is_empty() => {}
-            Ok(text) => pages.push(Page {
+            Ok(Some(text)) if text.trim().is_empty() => {}
+            Ok(Some(text)) => pages.push(Page {
                 number,
                 kind: PageKind::Page,
                 text,
@@ -83,19 +94,33 @@ fn extract_with(pdfium: Option<&Mutex<Pdfium>>, path: &Path) -> Result<Vec<Page>
     }
 }
 
+/// Sayfanın metni. `chars_left` sayfanın karakter sayısı kadar azalır; sayfa buna
+/// sığmıyorsa metin hiç okunmaz, `None` döner.
+///
 /// Hazır `text().all()` kullanılmaz: o, sayfanın sol alt köşesini (0, 0) sayar ve
 /// köşesi başka yerde olan sayfalarda metnin bir kısmını atar.
-fn page_text(document: &PdfDocument, index: PdfPageIndex) -> Result<String, PdfiumError> {
+fn page_text(
+    document: &PdfDocument,
+    index: PdfPageIndex,
+    chars_left: &mut usize,
+) -> Result<Option<String>, PdfiumError> {
     let page = document.pages().get(index)?;
     let text = page.text()?;
-    Ok(text
+    // pdfium hata olursa eksi sayı döndürür; o zaman okunacak karakter yoktur.
+    let count = usize::try_from(text.len()).unwrap_or(0);
+    let Some(left) = chars_left.checked_sub(count) else {
+        return Ok(None);
+    };
+    *chars_left = left;
+    let text = text
         .chars()
         .iter()
         .filter_map(|character| character.unicode_char())
         // pdfium satır sonunu "\r\n" verir, "\r" atılınca "\n" kalır. Satır sonunda
         // tireyle bölünen kelimeye U+0002 koyar: "alaca\u{2}ğı" → "alacağı".
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect())
+        .collect();
+    Ok(Some(text))
 }
 
 fn pdf_error(error: PdfiumError) -> ExtractError {
@@ -197,6 +222,16 @@ mod tests {
     }
 
     #[test]
+    fn metni_siniri_asan_pdf() {
+        // Sınır sayfa başına değil belgenin toplamınadır; iki sayfa 69 + 78 karakter.
+        extract_fixture("iki-sayfa.pdf").unwrap();
+        let pdfium = PDFIUM.get().unwrap().as_ref();
+        let path = fixture("iki-sayfa.pdf");
+        assert_eq!(extract_with(pdfium, &path, 100), Err(ExtractError::Corrupt));
+        assert_eq!(extract_with(pdfium, &path, 200).unwrap().len(), 2);
+    }
+
+    #[test]
     fn olmayan_dosya() {
         assert_eq!(extract_fixture("yok.pdf"), Err(ExtractError::Io));
     }
@@ -206,7 +241,7 @@ mod tests {
         let pdfium = load_pdfium(Path::new("olmayan-klasor"));
         assert!(pdfium.is_none());
         assert_eq!(
-            extract_with(pdfium.as_ref(), &fixture("iki-sayfa.pdf")),
+            extract_with(pdfium.as_ref(), &fixture("iki-sayfa.pdf"), MAX_TEXT_CHARS),
             Err(ExtractError::Io)
         );
     }

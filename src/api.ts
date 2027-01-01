@@ -323,8 +323,15 @@ export async function onScanProgress(listener: (status: ScanStatus) => void): Pr
 // Aşağıdakiler Rust komutu değil, Tauri ve eklenti çağrılarıdır.
 
 // Dosyayı klasöründe gösterir.
-export const revealFile = (path: string): Promise<void> =>
-  USE_FAKE ? Promise.resolve() : revealItemInDir(path);
+export async function revealFile(path: string): Promise<void> {
+  if (USE_FAKE) return;
+  try {
+    await revealItemInDir(path);
+  } catch {
+    // Eklentinin hata metni İngilizcedir.
+    throw "Dosya klasöründe gösterilemedi. Taşınmış veya silinmiş olabilir.";
+  }
+}
 
 // Kullanıcı vazgeçerse null döner.
 export const pickFolder = (): Promise<string | null> =>
