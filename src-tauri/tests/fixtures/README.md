@@ -1,0 +1,80 @@
+# Test belgeleri
+
+Buradaki bütün içerik uydurmadır; gerçek kişi, kurum veya dava bilgisi yoktur. Gerçek belge eklemeyin.
+
+Belgeler `uret.py` ile üretilir (yalnızca Python 3 gerekir):
+
+```sh
+python3 src-tauri/tests/fixtures/uret.py
+```
+
+Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen metinleri de güncelleyin.
+
+| Dosya | İçerik | Beklenen sonuç |
+| --- | --- | --- |
+| `sozlesme.docx` | Türkçe harfler, ekli kelimeler | 3 paragraf |
+| `tablo.docx` | Paragraflar ve 3×2 tablo | 9 paragraf |
+| `bozuk.docx` | `sozlesme.docx` dosyasının ilk yarısı; zip olarak açılamaz | Okunamaz: `corrupt` |
+| `iki-sayfa.pdf` | Metinli, iki sayfa | 2 sayfa |
+| `taranmis.pdf` | Tek sayfa, yalnızca görüntü; görüntüde "TARAMA" yazar | Okunamaz: `no_text` |
+| `parolali.pdf` | Açılış parolası `fosfor-test` (128 bit RC4) | Parolasız açılamaz: `encrypted` |
+| `dilekce.udf` | Zip içinde `content.xml` | 3 paragraf |
+
+Nedenler `docs/ARCHITECTURE.md` içindeki `UnreadableFile.reason` değerleridir.
+
+## Beklenen metinler
+
+Paragraf ve sayfa numaraları 1'den başlar.
+
+### `sozlesme.docx`
+
+1. `ÖRNEK KİRA SÖZLEŞMESİ`
+2. `Kira Sözleşmesi uyarınca kiraya verenin alacağı her ayın başında ödenir.`
+3. `Iğdır'daki ılık bahçe için güvence bedeli & şartlar ayrıca düzenlenmiştir.`
+
+2. paragraftaki "Sözleşmesi" dosyada iki ayrı `<w:r>` içindedir (`Sözleş` + `mesi`); Word de kelimeleri böyle bölebilir. Okuyucu araya boşluk koymamalıdır. 3. paragraftaki `&` XML'de `&amp;` olarak durur.
+
+### `tablo.docx`
+
+Tablo hücrelerindeki paragraflar da belge sırasıyla sayılır.
+
+1. `Ödeme planı aşağıdaki tablodadır.`
+2. `Açıklama`
+3. `Tutar`
+4. `Birinci taksit`
+5. `1.500 TL`
+6. `İkinci taksit`
+7. `2.750 TL`
+8. `Gecikme hâlinde borçluya ihtar gönderilir.`
+9. `Taraflar bu planı kabul etmiştir.`
+
+### `iki-sayfa.pdf`
+
+Sayfa 1:
+
+```text
+ÖRNEK BİLİRKİŞİ RAPORU
+Birinci sayfada kiracının borcu incelenmiştir.
+```
+
+Sayfa 2:
+
+```text
+SONUÇ
+İkinci sayfada işçilik alacağı hesaplanmıştır.
+Ağaç, çığ, ölçü ve IŞIK.
+```
+
+PDF kütüphanesi satır sonunu `\r\n` verebilir; testte satır satır karşılaştırın.
+
+### `parolali.pdf`
+
+Parolayla açılırsa: `Bu metin parola olmadan okunamaz.`
+
+### `dilekce.udf`
+
+1. `ÖRNEK DİLEKÇE`
+2. `Davacının alacağı, taraflar arasındaki hizmet sözleşmesinden doğmuştur.`
+3. `Faiz < %10 & masraflar dâhil değildir.`
+
+**Bu dosya gerçek UYAP editörü çıktısıyla doğrulanmadı.** Herkese açık bilgiye göre üretildi: UDF, içinde `content.xml` bulunan bir zip'tir; metnin tamamı tek bir CDATA bloğundadır ve paragraflar bu metne `startOffset` ve `length` ile bakar. Öznitelik adlarının geri kalanı, biçim numarası ve paragraf sonundaki `\n` varsayımdır. Gerçek bir örnek bulununca yeniden bakılmalıdır.
