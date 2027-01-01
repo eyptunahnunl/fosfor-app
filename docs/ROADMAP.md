@@ -11,8 +11,8 @@ Bitti: repo açık, test klasörü içinde.
 
 ## 1. İskelet ve güncelleme
 - [x] Rust ve Node kur, boş Tauri projesi oluştur
-- [ ] İmza anahtarını üret ve yedekle
-- [ ] GitHub Actions ile üç platformda derleme
+- [x] İmza anahtarını üret ve yedekle
+- [x] GitHub Actions ile üç platformda derleme
 - [ ] Güncelleme butonunu boş programda çalıştır
 
 Bitti: kurulu 0.0.1, butonla 0.0.2'ye geçiyor.
