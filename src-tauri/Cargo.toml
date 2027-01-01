@@ -1,6 +1,6 @@
 [package]
 name = "fosfor"
-version = "0.1.0"
+version = "0.0.1"
 description = "Word, PDF ve UDF belgelerinin içinde arama yapan masaüstü programı"
 authors = ["Eyup Tunahan Unal"]
 license = "MIT"
