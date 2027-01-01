@@ -36,7 +36,9 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 
 ## Dizin ve tarama
 
-- Şema sürümü `user_version` ile tutulur.
+- Şema sürümü `user_version` ile tutulur. Değişiklik, `index.rs` içindeki göç listesinin sonuna yeni adım olarak eklenir; yayımlanmış adım değiştirilmez. Dizin daha yeni bir sürümle yazılmışsa dokunulmaz, hata verilir.
+- Tablolar: `folders`, `files`, `pages` (özgün metin); `pages_fts` ve `names_fts` (sadeleştirilmiş metin ve dosya adının kelime dizini). FTS satırlarını silme tetikleyicileri temizler.
+- Yeniden okunan dosyanın kimliği (`fileId`) değişmez. Okunamayan dosya da `files` içinde durur ve adıyla bulunur.
 - Açılışta boyut ve değiştirilme tarihi karşılaştırılır; yalnızca yeni ve değişen dosyalar okunur.
 - Erişilemeyen kök klasörün (örneğin çıkarılmış USB) kayıtları silinmez.
 - Dizin uygulamanın yerel veri klasöründe durur.

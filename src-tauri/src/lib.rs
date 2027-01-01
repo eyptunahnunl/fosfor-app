@@ -1,4 +1,5 @@
 pub mod extract;
+pub mod index;
 pub mod normalize;
 
 use tauri::Manager;
