@@ -1,0 +1,40 @@
+name: Hata bildirimi
+description: Çalışmayan bir şeyi bildir (Bug report)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Gerçek belge, kişi adı, dosya adı veya dosya yolu ekleme.** Bu sayfa herkese açıktır. Ekran görüntülerini ve logları da kontrol et.
+  - type: textarea
+    id: ne-oldu
+    attributes:
+      label: Ne oldu, ne bekliyordun?
+    validations:
+      required: true
+  - type: textarea
+    id: adimlar
+    attributes:
+      label: Yeniden üretme adımları
+    validations:
+      required: true
+  - type: input
+    id: surum
+    attributes:
+      label: Fosfor sürümü veya commit
+    validations:
+      required: true
+  - type: dropdown
+    id: sistem
+    attributes:
+      label: İşletim sistemi
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: checkboxes
+    id: gizlilik
+    attributes:
+      label: Gizlilik
+      options:
+        - label: Bu bildirimde gerçek belge veya kişisel bilgi yok.
+          required: true

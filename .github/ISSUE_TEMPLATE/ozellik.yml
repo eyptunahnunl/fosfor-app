@@ -1,0 +1,20 @@
+name: Özellik önerisi
+description: Yeni bir özellik veya iyileştirme öner (Feature request)
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Gerçek belge, kişi adı, dosya adı veya dosya yolu ekleme.** Bu sayfa herkese açıktır.
+  - type: textarea
+    id: ihtiyac
+    attributes:
+      label: Hangi sorunu çözüyor?
+    validations:
+      required: true
+  - type: textarea
+    id: oneri
+    attributes:
+      label: Nasıl çalışmasını istersin?
+    validations:
+      required: true

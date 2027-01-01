@@ -1,0 +1,51 @@
+# Proje
+
+Asıl proje dokümanı: https://claude.ai/artifact/WSHZzqxjVdYghqPnqscMNh
+
+Bu dosya onun özetidir. İkisi çelişirse asıl doküman geçerlidir; açamıyorsan kullanıcıya sor.
+
+## Özet
+
+Fosfor, bilgisayardaki Word, PDF ve UDF belgelerinin içinde kelime arar. İlk kullanıcısı, dağınık dosyalarla çalışan bir avukattır.
+
+- **Yerel çalışır:** belgeler ve dizin bilgisayardan çıkmaz.
+- **Sade kalır:** arama kutusu, sonuç listesi, önizleme.
+- **Çoklu platform:** Windows, macOS, Linux. Arayüz aynıdır, pencere çerçevesi sisteme aittir.
+
+## MVP
+
+- Klasör seçme (Masaüstü, Belgeler, İndirilenler hazır gelir)
+- .docx, metinli PDF ve UDF içinde arama, tırnakla tam ifade
+- Türkçe harf ve ek eşleştirme
+- Eşleşen cümlelerin önizlemesi, dosyayı açma
+- Okunamayan dosyalar listesi
+- Güncelleme butonu
+
+Sonraya kaldı: OCR, eski .doc, dava klasörüne göre gruplama, genel kısayol, alıntı kopyalama.
+
+Taranmış PDF'ler yalnızca dosya adıyla bulunur ve program bunu açıkça gösterir.
+
+## Kararlar
+
+| Konu | Karar |
+| --- | --- |
+| Tam ifade araması | MVP'de |
+| Lisans | MIT |
+| Sonuç görünümü | Dosya listesi; her belge bir dava klasörüne bağlı değil |
+| Uygulama kimliği | `com.tunadev.fosfor` (alan adı alınmaz) |
+| Görünüm | Windows yerel uygulaması tarzı |
+
+## Open source
+
+Repo: https://github.com/eyptunahnunl/fosfor-app. Geliştirme herkese açık yürür: iş issue'da tanımlanır, değişiklik PR ile `main` dalına girer, CI üç platformda denetler. Ayrıntı `CONTRIBUTING.md` içinde.
+
+Buzee (github.com/gsidhu/buzee-tauri) yalnızca referanstır. Kod kopyalanırsa MIT telif ve lisans metni eklenir.
+
+## Riskler
+
+| Risk | Önlem |
+| --- | --- |
+| Belgelerin çoğu taranmışsa arama yetersiz kalır | 0.1.0'dan sonra okunamayan sayısına bakıp OCR'ı yeniden değerlendir |
+| UDF yapısı beklenenden farklı | UDF okuyucudan önce uydurma içerikli örnek dosya al |
+| pdfium'u üç platforma paketlemek | Derleme hattına erken ekle |
+| Dizin dosyası belge metnini içerir | Kullanıcı klasöründe tut, disk şifrelemesi öner |
