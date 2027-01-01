@@ -1,4 +1,5 @@
 pub mod extract;
+pub mod index;
 pub mod normalize;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
