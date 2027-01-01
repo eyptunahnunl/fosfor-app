@@ -39,8 +39,8 @@ Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
 
 ## 5. Tarama
 - [ ] İlk tarama arka planda, ilerleme göstergesiyle
-- [ ] Yalnızca değişen dosyaları yeniden okuma
-- [ ] Bozuk ve şifreli dosyada programın çökmemesi
+- [x] Yalnızca değişen dosyaları yeniden okuma
+- [x] Bozuk ve şifreli dosyada programın çökmemesi
 
 Bitti: gerçek klasörlerde baştan sona taranıyor.
 

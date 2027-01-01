@@ -2,6 +2,7 @@ mod commands;
 pub mod extract;
 pub mod index;
 pub mod normalize;
+pub mod scan;
 pub mod snippet;
 
 use tauri::Manager;
