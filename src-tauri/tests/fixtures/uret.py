@@ -184,8 +184,8 @@ def pdf_yaz(nesneler, parola=None):
     return bytes(cikti)
 
 
-def metinli_pdf(sayfalar, parola=None):
-    """Her sayfa bir satır listesidir."""
+def metinli_pdf(sayfalar, parola=None, kutu="0 0 595 842"):
+    """Her sayfa bir satır listesidir. Kutu, sayfanın köşeleridir: sol, alt, sağ, üst."""
     # ToUnicode, harf kodlarının hangi karaktere karşılık geldiğini okuyucuya söyler.
     eslemeler = [(k, chr(k)) for k in range(32, 127)] + [(k, h) for h, k in KODLAR.items()]
     cmap = (
@@ -218,8 +218,8 @@ def metinli_pdf(sayfalar, parola=None):
         icerik += b"".join(b"<%s> Tj\nT*\n" % pdf_metni(s) for s in satirlar)
         icerik += b"ET\n"
         nesneler.append(
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-            b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (no + 1)
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [%s] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (kutu.encode(), no + 1)
         )
         nesneler.append(akis(b"", icerik))
     return pdf_yaz(nesneler, parola)
@@ -311,6 +311,10 @@ def main():
                 ["ÖRNEK BİLİRKİŞİ RAPORU", "Birinci sayfada kiracının borcu incelenmiştir."],
                 ["SONUÇ", "İkinci sayfada işçilik alacağı hesaplanmıştır.", "Ağaç, çığ, ölçü ve IŞIK."],
             ]
+        ),
+        # Tireyle bölünmüş kelime, boş sayfa ve sol alt köşesi (0, 0) olmayan sayfalar.
+        "zor-duzen.pdf": metinli_pdf(
+            [["Kiracının alaca-", "ğı ödenir."], [], ["Üçüncü sayfa."]], kutu="0 700 595 800"
         ),
         "taranmis.pdf": taranmis_pdf("TARAMA"),
         "parolali.pdf": metinli_pdf([["Bu metin parola olmadan okunamaz."]], PAROLA),

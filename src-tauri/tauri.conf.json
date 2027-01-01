@@ -4,9 +4,9 @@
   "version": "0.0.1",
   "identifier": "com.tunadev.fosfor",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node src-tauri/scripts/pdfium-indir.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node src-tauri/scripts/pdfium-indir.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -31,7 +31,11 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": ["pdfium/"],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
   },
   "plugins": {
     "updater": {

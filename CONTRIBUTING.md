@@ -27,13 +27,14 @@ Commit başlıklarında [Conventional Commits](https://www.conventionalcommits.o
 ```sh
 npm ci
 npm run build
+node src-tauri/scripts/pdfium-indir.mjs
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-`npm run build` önce çalışmalı; Rust derlemesi `dist/` klasörünü kullanır.
+`npm run build` önce çalışmalı; Rust derlemesi `dist/` klasörünü kullanır. `pdfium-indir.mjs`, PDF okuyucunun kütüphanesini GitHub'dan indirir; yeniden çalıştırınca hazırsa indirmez. `npm run tauri dev` bunu kendisi yapar.
 
 ## Kod kuralları
 
