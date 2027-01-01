@@ -62,6 +62,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 | `index.rs` | SQLite şeması, yazma, arama |
 | `snippet.rs` | Eşleşen kelimelerin ve cümlelerin özgün metinde bulunması |
 | `scan.rs` | Klasör tarama ve değişiklik karşılaştırma |
+| `scanner.rs` | Arka plan taramasının yönetimi: başlatma, iptal, yeniden isteme, kapanış |
 | `commands.rs` | Arayüze açılan Tauri komutları |
 
 Uydurma test belgeleri `src-tauri/tests/fixtures/` içinde durur.
@@ -137,4 +138,6 @@ interface UnreadableFile {
 
 Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater`, yeniden başlatma `tauri-plugin-process` ile arayüzden çağrılır.
 
-`scan_start` hemen döner ve tarama arka planda sürer; dönmeden önce durum `scanning` olur, tarama bitince `idle` yüklü bir `scan-progress` yayılır. Tarama sürerken yeniden çağrılırsa hata vermez; bu sırada eklenen klasör de taranır. Arayüz klasör ekledikten sonra `scan_start` çağırır.
+`scan_start` hemen döner ve tarama arka planda sürer; dönmeden önce durum `scanning` olur, tarama bitince `idle` yüklü bir `scan-progress` yayılır. Tarama sürerken yeniden çağrılırsa hata vermez; bu sırada eklenen klasör de taranır. Arayüz klasör ekledikten sonra `scan_start` çağırır. Ekli klasör varsa program açılışında tarama kendiliğinden başlar.
+
+`add_folder` var olmayan yolu, zaten ekli klasörü ve ekli bir klasörün içindeki veya onu kapsayan klasörü Türkçe hatayla reddeder. `remove_folder` süren taramayı durdurur, kayıtları siler, sonra taramayı yeniden başlatır; tarama yoksa güncel `unreadable` sayısını `idle` yüklü bir `scan-progress` ile bildirir. `ScanStatus.unreadable` dizindeki okunamayan dosyaların sayısıdır; kesin değer tarama bitince gelir.

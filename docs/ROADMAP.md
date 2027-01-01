@@ -38,7 +38,7 @@ Bitti: "sozlesme" yazınca "Sözleşmesi" bulunuyor.
 Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
 
 ## 5. Tarama
-- [ ] İlk tarama arka planda, ilerleme göstergesiyle
+- [x] İlk tarama arka planda, ilerleme göstergesiyle
 - [x] Yalnızca değişen dosyaları yeniden okuma
 - [x] Bozuk ve şifreli dosyada programın çökmemesi
 

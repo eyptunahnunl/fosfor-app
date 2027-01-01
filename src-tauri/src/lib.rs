@@ -3,9 +3,10 @@ pub mod extract;
 pub mod index;
 pub mod normalize;
 pub mod scan;
+pub mod scanner;
 pub mod snippet;
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,14 +25,29 @@ pub fn run() {
             if let Ok(dir) = app.path().resource_dir() {
                 extract::init_pdfium(&dir.join("pdfium"));
             }
-            app.manage(commands::AppIndex::open(app.handle()));
+            let state = commands::AppState::open(app.handle());
+            // Ekli klasörler açılışta taranır; değişmeyen dosyalar yeniden okunmaz.
+            state.scan_if_folders_exist();
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::search,
             commands::preview,
-            commands::open_file
+            commands::open_file,
+            commands::list_folders,
+            commands::add_folder,
+            commands::remove_folder,
+            commands::scan_start,
+            commands::scan_status,
+            commands::list_unreadable
         ])
-        .run(tauri::generate_context!())
-        .expect("Tauri uygulaması başlatılamadı");
+        .build(tauri::generate_context!())
+        .expect("Tauri uygulaması başlatılamadı")
+        .run(|app, event| {
+            // Pencere kapanınca veya güncelleme programı yeniden başlatınca gelir.
+            if let RunEvent::Exit = event {
+                app.state::<commands::AppState>().shut_down();
+            }
+        });
 }

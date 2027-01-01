@@ -1,0 +1,495 @@
+//! Taramanın arka planda yönetimi: başlatma, yeniden isteme, duraklatma ve kapatma.
+//!
+//! Dosyaları gezen kod `scan.rs` içindedir. Burası Tauri'yi bilmez: taramayı yapan iş ve
+//! durumu bildiren işlev dışarıdan verilir, böylece testlerde sahteleri kullanılır.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::scan::Progress;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanState {
+    Idle,
+    Scanning,
+}
+
+/// docs/ARCHITECTURE.md içindeki `ScanStatus` ile aynıdır.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ScanStatus {
+    pub state: ScanState,
+    pub done: u64,
+    pub total: u64,
+    /// Dizindeki okunamayan dosyalar.
+    pub unreadable: u64,
+}
+
+/// Bir taramayı baştan sona yapar ve dizindeki okunamayan dosya sayısını döner.
+/// Bayrak `true` olunca yarıda bırakmalıdır.
+type Job = dyn Fn(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String> + Send + Sync;
+type Notify = dyn Fn(ScanStatus) + Send + Sync;
+
+pub struct Scanner {
+    /// `Arc`: aynı veriyi tarama iş parçacığı da kullanır.
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    control: Mutex<Control>,
+    /// `control` değişince bekleyenleri uyandırır.
+    changed: Condvar,
+    /// Süren taramaya "bırak" demek için. Yalnızca `control` kilitliyken değiştirilir.
+    cancel: AtomicBool,
+    job: Box<Job>,
+    notify: Box<Notify>,
+}
+
+struct Control {
+    status: ScanStatus,
+    /// Tarama iş parçacığı çalışıyor mu?
+    running: bool,
+    /// Süren tarama bitince bir tarama daha yapılacak.
+    again: bool,
+    /// `while_paused` içindeyiz; yeni tarama başlatılmaz, `again` ile ertelenir.
+    paused: bool,
+    /// Program kapanıyor; artık tarama başlatılmaz.
+    closing: bool,
+}
+
+impl Scanner {
+    /// `notify` her durum değişikliğinde, sırası bozulmasın diye kilit altında çağrılır.
+    /// Bu yüzden içinden `Scanner` işlevleri çağrılmamalıdır.
+    pub fn new(
+        unreadable: u64,
+        job: impl Fn(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String>
+        + Send
+        + Sync
+        + 'static,
+        notify: impl Fn(ScanStatus) + Send + Sync + 'static,
+    ) -> Scanner {
+        Scanner {
+            shared: Arc::new(Shared {
+                control: Mutex::new(Control {
+                    status: ScanStatus {
+                        state: ScanState::Idle,
+                        done: 0,
+                        total: 0,
+                        unreadable,
+                    },
+                    running: false,
+                    again: false,
+                    paused: false,
+                    closing: false,
+                }),
+                changed: Condvar::new(),
+                cancel: AtomicBool::new(false),
+                job: Box::new(job),
+                notify: Box::new(notify),
+            }),
+        }
+    }
+
+    pub fn status(&self) -> ScanStatus {
+        self.shared.lock().status
+    }
+
+    /// Taramayı başlatır ve beklemeden döner; döndüğünde durum `Scanning`dir.
+    /// Tarama sürüyorsa bitince bir tane daha yapılır: o sırada eklenen klasör de taranır.
+    pub fn start(&self) -> Result<(), String> {
+        let mut control = self.shared.lock();
+        if control.closing {
+            return Ok(());
+        }
+        if control.running || control.paused {
+            control.again = true;
+            if control.status.state == ScanState::Idle {
+                self.shared.begin(&mut control);
+            }
+            return Ok(());
+        }
+        self.launch(&mut control)
+    }
+
+    /// Süren taramayı iptal eder, durmasını bekler ve `action`ı tarama yokken çalıştırır.
+    /// Tarama iptal edildiyse veya bu sırada istendiyse sonra yeniden başlar.
+    pub fn while_paused<T>(&self, action: impl FnOnce() -> T) -> T {
+        let shared = &self.shared;
+        let mut control = shared.lock();
+        // Aynı anda iki duraklatma olursa ikincisi sırasını bekler.
+        while control.paused {
+            control = shared.wait(control);
+        }
+        control.paused = true;
+        if control.running {
+            control.again = true;
+            shared.cancel.store(true, Ordering::Relaxed);
+        }
+        while control.running {
+            control = shared.wait(control);
+        }
+        drop(control); // `action` sürerken durum sorulabilsin
+
+        let result = action();
+
+        let mut control = shared.lock();
+        control.paused = false;
+        if control.again && !control.closing {
+            // Başlatılamazsa `launch` durumu `Idle` yapar; `action`ın sonucu yine geçerlidir.
+            if let Err(error) = self.launch(&mut control) {
+                eprintln!("{error}");
+            }
+        }
+        shared.changed.notify_all();
+        result
+    }
+
+    /// Tarama dışında değişen sayıyı (örneğin klasör kaldırılınca) bildirir.
+    /// Tarama sürüyorsa bir şey yapmaz; o bitince kesin sayıyı zaten bildirir.
+    pub fn set_unreadable(&self, unreadable: u64) {
+        let mut control = self.shared.lock();
+        if control.status.state == ScanState::Idle {
+            control.status.unreadable = unreadable;
+            (self.shared.notify)(control.status);
+        }
+    }
+
+    /// Program kapanırken çağrılır: taramayı iptal eder ve en çok `timeout` kadar bekler.
+    /// Süre dolsa da dizin bozulmaz, yarım kalan yazma SQLite tarafından geri alınır.
+    pub fn shut_down(&self, timeout: Duration) {
+        let mut control = self.shared.lock();
+        control.closing = true;
+        self.shared.cancel.store(true, Ordering::Relaxed);
+        let _ = self
+            .shared
+            .changed
+            .wait_timeout_while(control, timeout, |control| control.running);
+    }
+
+    fn launch(&self, control: &mut Control) -> Result<(), String> {
+        let shared = Arc::clone(&self.shared);
+        shared.begin(control);
+        control.running = true;
+        control.again = false;
+        shared.cancel.store(false, Ordering::Relaxed);
+
+        // `move`: iş parçacığı kendi `Arc` kopyasının sahibi olur.
+        let spawned = thread::Builder::new()
+            .name("tarama".to_string())
+            .spawn(move || shared.run());
+        if let Err(error) = spawned {
+            control.running = false;
+            self.shared.finish(control);
+            return Err(format!("Tarama başlatılamadı: {error}"));
+        }
+        Ok(())
+    }
+}
+
+impl Shared {
+    /// Başka bir iş parçacığı kilit elindeyken panik yaptıysa da devam edilir:
+    /// buradaki alanlar tek tek yazılır, yarım kalmış bir hâlleri yoktur.
+    fn lock(&self) -> MutexGuard<'_, Control> {
+        self.control.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Kilidi bırakıp bir değişiklik bekler, uyanınca kilidi geri alır.
+    fn wait<'a>(&self, control: MutexGuard<'a, Control>) -> MutexGuard<'a, Control> {
+        self.changed
+            .wait(control)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin(&self, control: &mut Control) {
+        control.status.state = ScanState::Scanning;
+        control.status.done = 0;
+        control.status.total = 0;
+        (self.notify)(control.status);
+    }
+
+    fn finish(&self, control: &mut Control) {
+        control.status.state = ScanState::Idle;
+        (self.notify)(control.status);
+    }
+
+    /// Tarama iş parçacığının gövdesi. İstek kaldıkça tarar.
+    fn run(&self) {
+        loop {
+            // Beklenmedik bir panik durumu sonsuza dek `Scanning` bırakmasın.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                (self.job)(&self.cancel, &mut |progress| self.report(progress))
+            }))
+            .unwrap_or_else(|_| Err("beklenmeyen hata".to_string()));
+
+            let mut control = self.lock();
+            match result {
+                Ok(unreadable) => control.status.unreadable = unreadable,
+                Err(error) => eprintln!("Tarama tamamlanamadı: {error}"),
+            }
+            if control.again && !control.paused && !control.closing {
+                control.again = false;
+                self.begin(&mut control);
+                continue;
+            }
+            control.running = false;
+            // Duraklatmadan sonra devam edecekse arayüz arada "bitti" görmesin.
+            if !control.again || control.closing {
+                self.finish(&mut control);
+            }
+            self.changed.notify_all();
+            return;
+        }
+    }
+
+    fn report(&self, progress: Progress) {
+        let mut control = self.lock();
+        let status = &mut control.status;
+        status.done = progress.done;
+        status.total = progress.total;
+        // Taramanın sayacı 0'dan başlar; önceki sayı tarama bitene kadar korunur.
+        status.unreadable = status.unreadable.max(progress.unreadable);
+        (self.notify)(*status);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// Elle yönetilen sahte tarama. Her tarama başlayınca `started`a yazar, sonra
+    /// `finish`ten sonuç gelene veya iptal edilene kadar sürer.
+    struct Fake {
+        scanner: Arc<Scanner>,
+        started: Receiver<()>,
+        finish: Sender<Result<u64, String>>,
+        statuses: Receiver<ScanStatus>,
+        cancelled: Arc<AtomicUsize>,
+    }
+
+    fn fake() -> Fake {
+        let (started_tx, started) = channel();
+        let (finish, finish_rx) = channel::<Result<u64, String>>();
+        let (status_tx, statuses) = channel();
+        let cancelled = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&cancelled);
+        // `Receiver` iş parçacıkları arasında paylaşılamaz; `Mutex` bunu sağlar.
+        let finish_rx = Mutex::new(finish_rx);
+
+        let scanner = Scanner::new(
+            0,
+            move |cancel, on_progress| {
+                on_progress(Progress::default());
+                started_tx.send(()).unwrap();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        count.fetch_add(1, Ordering::Relaxed);
+                        return Ok(0);
+                    }
+                    let message = finish_rx
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv_timeout(Duration::from_millis(5));
+                    match message {
+                        Ok(Err(text)) if text == "panik" => panic!("sahte panik"),
+                        Ok(result) => return result,
+                        Err(_) => {}
+                    }
+                }
+            },
+            move |status| {
+                let _ = status_tx.send(status);
+            },
+        );
+        Fake {
+            scanner: Arc::new(scanner),
+            started,
+            finish,
+            statuses,
+            cancelled,
+        }
+    }
+
+    impl Fake {
+        fn wait_start(&self) {
+            self.started.recv_timeout(WAIT).expect("tarama başlamadı");
+        }
+
+        /// `Idle` bildirimini bekler ve döner.
+        fn wait_idle(&self) -> ScanStatus {
+            loop {
+                let status = self.statuses.recv_timeout(WAIT).expect("tarama bitmedi");
+                if status.state == ScanState::Idle {
+                    return status;
+                }
+            }
+        }
+
+        fn assert_not_started(&self) {
+            assert!(
+                self.started
+                    .recv_timeout(Duration::from_millis(50))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn start_returns_at_once_and_idle_is_reported_at_the_end() {
+        let fake = fake();
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+
+        fake.scanner.start().unwrap();
+        assert_eq!(fake.scanner.status().state, ScanState::Scanning);
+        fake.wait_start();
+        fake.finish.send(Ok(3)).unwrap();
+
+        assert_eq!(fake.wait_idle().unreadable, 3);
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+    }
+
+    #[test]
+    fn second_start_scans_once_more_without_idle_in_between() {
+        let fake = fake();
+        fake.scanner.start().unwrap();
+        fake.wait_start();
+        // Kaç kez istenirse istensin tek bir ek tarama yapılır.
+        fake.scanner.start().unwrap();
+        fake.scanner.start().unwrap();
+        fake.assert_not_started();
+
+        fake.finish.send(Ok(1)).unwrap();
+        fake.wait_start();
+        assert!(
+            fake.statuses
+                .try_iter()
+                .all(|status| status.state == ScanState::Scanning)
+        );
+        fake.finish.send(Ok(2)).unwrap();
+        assert_eq!(fake.wait_idle().unreadable, 2);
+        fake.assert_not_started();
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn pausing_cancels_the_scan_and_restarts_it() {
+        let fake = fake();
+        fake.scanner.start().unwrap();
+        fake.wait_start();
+
+        let result = fake.scanner.while_paused(|| {
+            assert!(!fake.scanner.shared.lock().running);
+            assert_eq!(fake.cancelled.load(Ordering::Relaxed), 1);
+            "silindi"
+        });
+
+        assert_eq!(result, "silindi");
+        fake.wait_start();
+        assert!(
+            fake.statuses
+                .try_iter()
+                .all(|status| status.state == ScanState::Scanning)
+        );
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_idle();
+    }
+
+    #[test]
+    fn pausing_an_idle_scanner_does_not_start_a_scan() {
+        let fake = fake();
+        fake.scanner.while_paused(|| {});
+        fake.assert_not_started();
+
+        fake.scanner.set_unreadable(7);
+        assert_eq!(fake.wait_idle().unreadable, 7);
+    }
+
+    #[test]
+    fn start_during_a_pause_waits_for_its_end() {
+        let fake = fake();
+        fake.scanner.while_paused(|| {
+            fake.scanner.start().unwrap();
+            assert_eq!(fake.scanner.status().state, ScanState::Scanning);
+            fake.assert_not_started();
+        });
+        fake.wait_start();
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_idle();
+    }
+
+    #[test]
+    fn simultaneous_pauses_do_not_overlap() {
+        let fake = fake();
+        fake.scanner.start().unwrap();
+        fake.wait_start();
+        let inside = AtomicUsize::new(0);
+        // `scope`: iş parçacıkları bitmeden çıkılmaz, yerel değişkenler ödünç verilebilir.
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    fake.scanner.while_paused(|| {
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                        thread::sleep(Duration::from_millis(5));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    })
+                });
+            }
+        });
+        assert_eq!(fake.scanner.status().state, ScanState::Scanning);
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_idle();
+    }
+
+    #[test]
+    fn error_and_panic_return_to_idle_and_scanning_still_works() {
+        let fake = fake();
+        for failure in ["dizin hatası", "panik"] {
+            fake.scanner.start().unwrap();
+            fake.wait_start();
+            fake.finish.send(Err(failure.to_string())).unwrap();
+            fake.wait_idle();
+        }
+        fake.scanner.start().unwrap();
+        fake.wait_start();
+        fake.finish.send(Ok(1)).unwrap();
+        assert_eq!(fake.wait_idle().unreadable, 1);
+    }
+
+    #[test]
+    fn shut_down_cancels_and_prevents_new_scans() {
+        let fake = fake();
+        fake.scanner.start().unwrap();
+        fake.wait_start();
+        fake.scanner.start().unwrap(); // bekleyen istek de düşer
+
+        fake.scanner.shut_down(WAIT);
+
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 1);
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+        fake.scanner.start().unwrap();
+        fake.assert_not_started();
+    }
+
+    #[test]
+    fn status_json_matches_the_contract() {
+        let status = ScanStatus {
+            state: ScanState::Scanning,
+            done: 1,
+            total: 2,
+            unreadable: 3,
+        };
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({ "state": "scanning", "done": 1, "total": 2, "unreadable": 3 })
+        );
+    }
+}

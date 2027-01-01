@@ -2,7 +2,7 @@
 //! derlemeye katılmaz, program açılınca yanındaki dosyadan yüklenir.
 
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pdfium_render::prelude::*;
 
@@ -53,7 +53,9 @@ impl Extractor for PdfExtractor {
 fn extract_with(pdfium: Option<&Mutex<Pdfium>>, path: &Path) -> Result<Vec<Page>, ExtractError> {
     let pdfium = pdfium.ok_or(ExtractError::Io)?;
     // Kilit işlev bitene kadar tutulur; belge de kilit açılmadan önce kapanır.
-    let pdfium = pdfium.lock().map_err(|_| ExtractError::Io)?;
+    // Önceki bir PDF panikle yarıda kaldıysa kilit "zehirli" sayılır. Her PDF kendi
+    // belgesini açtığı için devam edilir; yoksa bütün PDF'ler okunamaz olurdu.
+    let pdfium = pdfium.lock().unwrap_or_else(PoisonError::into_inner);
     let document = pdfium.load_pdf_from_file(path, None).map_err(pdf_error)?;
 
     let mut pages = Vec::new();
@@ -180,6 +182,18 @@ mod tests {
     #[test]
     fn pdf_olmayan_icerik() {
         assert_eq!(extract_fixture("bozuk.docx"), Err(ExtractError::Corrupt));
+    }
+
+    #[test]
+    fn bir_pdfteki_panik_otekileri_etkilemez() {
+        extract_fixture("iki-sayfa.pdf").unwrap();
+        let panicked = std::thread::spawn(|| {
+            let _guard = PDFIUM.get().unwrap().as_ref().unwrap().lock();
+            panic!("sahte panik");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(extract_fixture("iki-sayfa.pdf").is_ok());
     }
 
     #[test]

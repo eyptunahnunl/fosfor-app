@@ -10,3 +10,4 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 - Arama ekranı: sonuç listesi, dosya türü süzgeci, eşleşen cümleleri vurgulayan önizleme ve klavye ile kullanım
 - İlk açılışta klasör seçimi ve tarama ilerlemesi, Ayarlar ekranı, okunamayan dosyalar listesi ve uygulama içinden güncelleme
 - Belgelerin içinde ve adında Türkçe arama: ek almış kelimeleri bulur (`sozlesme` → `Sözleşmesi`), tırnak içindeki ifadeyi aynen arar, eşleşen cümleleri gösterir
+- Seçilen klasörlerdeki Word, PDF ve UDF belgeleri arka planda taranır; program her açılışta yalnızca yeni ve değişen dosyaları okur

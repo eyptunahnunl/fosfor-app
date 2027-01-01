@@ -616,8 +616,38 @@ pub struct FileStamp {
     pub unreadable_reason: Option<String>,
 }
 
+/// Alanlar docs/ARCHITECTURE.md içindeki `UnreadableFile` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableFile {
+    pub file_id: i64,
+    pub path: String,
+    pub name: String,
+    /// `ExtractError` adı (`corrupt` gibi).
+    pub reason: String,
+}
+
 // İkinci bir `impl` bloğu: tarama için eklenen sorgular.
 impl Index {
+    /// Okunamayan dosyalar, yola göre sıralı.
+    pub fn list_unreadable(&self) -> Result<Vec<UnreadableFile>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, path, name, unreadable_reason FROM files
+             WHERE unreadable_reason IS NOT NULL ORDER BY path",
+        )?;
+        let files = statement
+            .query_map([], |row| {
+                Ok(UnreadableFile {
+                    file_id: row.get(0)?,
+                    path: row.get(1)?,
+                    name: row.get(2)?,
+                    reason: row.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(files)
+    }
+
     /// Klasöre ait dosyalar.
     pub fn file_stamps(&self, folder_id: i64) -> Result<Vec<FileStamp>, IndexError> {
         let mut statement = self.conn.prepare(
