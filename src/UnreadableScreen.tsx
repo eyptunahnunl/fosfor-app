@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listUnreadable, openFile, ScanStatus, UnreadableFile, UnreadableReason } from "./api";
-import { folderLabel, REASONS } from "./text";
+import { folderLabel, REASON_TABS, REASONS } from "./text";
 import Page from "./Page";
 
 function UnreadableScreen({ scan, onBack }: { scan: ScanStatus | null; onBack: () => void }) {
@@ -40,7 +40,7 @@ function UnreadableScreen({ scan, onBack }: { scan: ScanStatus | null; onBack: (
             </button>
             {present.map((reason) => (
               <button key={reason} type="button" aria-pressed={active === reason} onClick={() => setFilter(reason)}>
-                {REASONS[reason]} {count(reason)}
+                {REASON_TABS[reason]} {count(reason)}
               </button>
             ))}
           </div>

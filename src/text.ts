@@ -61,6 +61,13 @@ export const REASONS: Record<UnreadableReason, string> = {
   corrupt: "Bozuk",
   no_text: "Taranmış, içinde metin yok",
   io: "Dosyaya erişilemedi",
+  online_only: "Yalnızca bulutta duruyor. Bilgisayara indirilince aranabilir.",
+};
+
+// Süzgeç düğmeleri için kısa adlar; yazılmayanlar REASONS ile aynıdır.
+export const REASON_TABS: Record<UnreadableReason, string> = {
+  ...REASONS,
+  online_only: "Yalnızca bulutta",
 };
 
 // Varsayılan klasörler Türkçe adıyla, ötekiler yoluna göre yazılır.

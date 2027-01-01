@@ -38,6 +38,9 @@ pub enum ExtractError {
     Corrupt,
     NoText,
     Io,
+    /// Yalnızca bulutta duran dosya (OneDrive, iCloud). Tarama bunu okuyuculara vermeden
+    /// belirler; dosyayı açmak indirme başlatırdı.
+    OnlineOnly,
 }
 
 /// Bu `From` sayesinde `?`, `io::Error` değerini kendiliğinden `ExtractError`a çevirir.
@@ -96,10 +99,11 @@ mod tests {
             ExtractError::Corrupt,
             ExtractError::NoText,
             ExtractError::Io,
+            ExtractError::OnlineOnly,
         ];
         assert_eq!(
             serde_json::to_string(&all).unwrap(),
-            r#"["encrypted","corrupt","no_text","io"]"#
+            r#"["encrypted","corrupt","no_text","io","online_only"]"#
         );
     }
 }
