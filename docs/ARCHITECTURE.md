@@ -103,6 +103,7 @@ interface ScanStatus {
 }
 
 interface UnreadableFile {
+  fileId: number; // open_file ile açılır
   path: string;
   name: string;
   reason: "encrypted" | "corrupt" | "no_text" | "io";
@@ -125,4 +126,6 @@ interface UnreadableFile {
 
 "Klasörde göster" bir Rust komutu değildir; arayüz `tauri-plugin-opener` eklentisinin `revealItemInDir` çağrısını `src/api.ts` üzerinden kullanır.
 
-Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater` ile arayüzden çağrılır.
+Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater`, yeniden başlatma `tauri-plugin-process` ile arayüzden çağrılır.
+
+`scan_start` hemen döner ve tarama arka planda sürer; dönmeden önce durum `scanning` olur, tarama bitince `idle` yüklü bir `scan-progress` yayılır. Tarama sürerken yeniden çağrılırsa hata vermez; bu sırada eklenen klasör de taranır. Arayüz klasör ekledikten sonra `scan_start` çağırır.

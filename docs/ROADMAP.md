@@ -33,7 +33,7 @@ Bitti: "sozlesme" yazınca "Sözleşmesi" bulunuyor.
 
 ## 4. Arayüz
 - [x] Arama, liste, önizleme
-- [ ] İlk açılış, ayarlar, okunamayanlar ekranları
+- [x] İlk açılış, ayarlar, okunamayanlar ekranları
 
 Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
 
