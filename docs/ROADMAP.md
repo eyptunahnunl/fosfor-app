@@ -25,7 +25,7 @@ Bitti: kurulu 0.0.1, butonla 0.0.2'ye geçiyor.
 Bitti: test belgelerinin metni doğru çıkıyor.
 
 ## 3. Dizin ve arama
-- [ ] SQLite şeması ve sürüm numarası
+- [x] SQLite şeması ve sürüm numarası
 - [x] Türkçe sadeleştirme ve birim testleri
 - [ ] Ön ek araması, tırnakla tam ifade, eşleşen cümle
 
