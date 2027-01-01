@@ -23,7 +23,7 @@ const PREVIEW_SNIPPETS: usize = 500;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2];
 
 /// - `files.unreadable_reason` boşsa (NULL) dosya dizinlenmiştir, doluysa okunamamıştır.
 /// - `*_fts` tabloları aramayı yapar. `content=''` metnin kopyasını saklamaz, yalnızca
@@ -73,6 +73,21 @@ END;
 CREATE TRIGGER files_deleted AFTER DELETE ON files BEGIN
     DELETE FROM names_fts WHERE rowid = old.id;
 END;
+";
+
+/// Şu an okunan dosya. Okuma bitince satır silinir; program okurken çökerse kalır ve
+/// sonraki tarama o dosyayı atlar. `files`tan ayrı durur ki dosyanın eski metni, yeniden
+/// okunurken aranabilir kalsın.
+const SCHEMA_V2: &str = "
+CREATE TABLE reading (
+    path              TEXT PRIMARY KEY,
+    folder_id         INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL,
+    size              INTEGER NOT NULL,
+    modified_ms       INTEGER NOT NULL,
+    extractor_version INTEGER NOT NULL
+);
+CREATE INDEX reading_folder ON reading(folder_id);
 ";
 
 #[derive(Debug)]
@@ -632,6 +647,64 @@ pub struct UnreadableFile {
 
 // İkinci bir `impl` bloğu: tarama için eklenen sorgular.
 impl Index {
+    /// Dosya okuyucuya verilmeden önce çağrılır. Okuma nasıl biterse bitsin ardından
+    /// `unmark_reading` çağrılmalıdır.
+    pub fn mark_reading(&self, file: &FileInfo) -> Result<(), IndexError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO reading
+                (path, folder_id, kind, size, modified_ms, extractor_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                file.path,
+                file.folder_id,
+                doc_kind_name(file.kind),
+                file.size,
+                file.modified_ms,
+                file.extractor_version,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn unmark_reading(&self, path: &str) -> Result<(), IndexError> {
+        self.conn
+            .execute("DELETE FROM reading WHERE path = ?1", [path])?;
+        Ok(())
+    }
+
+    /// Program normal kapanırken yarıda kalan okuma dosyanın suçu değildir; işaret silinir.
+    pub fn forget_reading(&self) -> Result<(), IndexError> {
+        self.conn.execute("DELETE FROM reading", [])?;
+        Ok(())
+    }
+
+    /// İşareti kalmış dosyaları bozuk diye kaydeder: program onları okurken kapanmış.
+    /// Dosya değişmedikçe yeniden okunmaz. Tarama başlarken çağrılır.
+    pub fn fail_unfinished(&mut self) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut statement = tx.prepare(
+                "SELECT path, folder_id, kind, size, modified_ms, extractor_version FROM reading",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let file = FileInfo {
+                    path: &path,
+                    folder_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    size: row.get(3)?,
+                    modified_ms: row.get(4)?,
+                    extractor_version: row.get(5)?,
+                };
+                replace_file(&tx, &file, Some(ExtractError::Corrupt))?;
+            }
+        }
+        tx.execute("DELETE FROM reading", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Okunamayan dosyalar, yola göre sıralı.
     pub fn list_unreadable(&self) -> Result<Vec<UnreadableFile>, IndexError> {
         let mut statement = self.conn.prepare(
@@ -763,6 +836,74 @@ mod tests {
         let index = Index::prepare(index.conn).unwrap();
         assert_eq!(user_version(&index.conn), MIGRATIONS.len());
         assert_eq!(matching_texts(&index, "kira"), ["kira"]);
+    }
+
+    #[test]
+    fn version_1_database_is_migrated_with_its_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 1;
+             INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO files VALUES (5, 1, '/belgeler/a.docx', 'a.docx', 'docx', 10, 1000, 1, NULL);
+             INSERT INTO pages VALUES (7, 5, 1, 'paragraph', 'Kira Sözleşmesi');
+             INSERT INTO pages_fts (rowid, text) VALUES (7, 'kira sozlesmesi');
+             INSERT INTO names_fts (rowid, name) VALUES (5, 'a.docx');",
+        )
+        .unwrap();
+
+        let mut index = Index::prepare(conn).unwrap();
+
+        assert_eq!(user_version(&index.conn), 2);
+        let hits = index.search("sozlesme", None, 10).unwrap().hits;
+        assert_eq!((hits.len(), hits[0].file_id), (1, 5));
+        // Yeni tablo kullanılabiliyor.
+        index.mark_reading(&file(1, "/belgeler/b.docx")).unwrap();
+        index.fail_unfinished().unwrap();
+        assert_eq!(index.list_unreadable().unwrap()[0].name, "b.docx");
+    }
+
+    #[test]
+    fn unfinished_files_become_corrupt_once() {
+        let (mut index, folder) = index_with_folder();
+        let info = file(folder, "/belgeler/a.docx");
+        index.save_pages(&info, &pages(&["eski"])).unwrap();
+
+        // Okuma sürerken eski metin aranabilir; normal biten okuma iz bırakmaz.
+        index.mark_reading(&info).unwrap();
+        assert_eq!(matching_texts(&index, "eski"), ["eski"]);
+        index.unmark_reading(info.path).unwrap();
+        index.fail_unfinished().unwrap();
+        assert!(index.list_unreadable().unwrap().is_empty());
+
+        index.mark_reading(&info).unwrap();
+        index.fail_unfinished().unwrap();
+        let unreadable = index.list_unreadable().unwrap();
+        assert_eq!((unreadable.len(), &*unreadable[0].reason), (1, "corrupt"));
+        assert!(matching_texts(&index, "eski").is_empty());
+
+        // İşaret kalktı: sonradan düzelen kayıt yeniden bozulmaz.
+        index.save_pages(&info, &pages(&["yeni"])).unwrap();
+        index.fail_unfinished().unwrap();
+        assert!(index.list_unreadable().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mark_goes_away_with_its_folder_and_on_normal_exit() {
+        let (mut index, folder) = index_with_folder();
+        index
+            .mark_reading(&file(folder, "/belgeler/a.docx"))
+            .unwrap();
+        index.remove_folder(folder).unwrap();
+        index.fail_unfinished().unwrap();
+
+        let folder = index.add_folder("/belgeler").unwrap();
+        index
+            .mark_reading(&file(folder, "/belgeler/a.docx"))
+            .unwrap();
+        index.forget_reading().unwrap();
+        index.fail_unfinished().unwrap();
+        assert!(index.list_unreadable().unwrap().is_empty());
     }
 
     #[test]

@@ -82,6 +82,8 @@ fn scan_with<'a>(
     let cancelled = || cancel.load(Ordering::Relaxed);
     let mut progress = Progress::default();
     on_progress(progress);
+    // Önceki çalışmada programı çökerten dosya bu taramada yeniden okunmasın.
+    index.fail_unfinished()?;
 
     let walk = walk_folders(folders, cancel, find_extractor);
     // Yarım gezintiden "bu dosya silinmiş" sonucu çıkarılamaz.
@@ -260,11 +262,6 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
     }
 
     let path = Path::new(&file.path);
-    // Bir belgedeki okuyucu hatası (panik) bütün taramayı düşürmesin.
-    // `AssertUnwindSafe`: panikten sonra yarım kalmış bir veri kullanmadığımızı söyler.
-    let result = catch_unwind(AssertUnwindSafe(|| file.extractor.extract(path)))
-        .unwrap_or(Err(ExtractError::Corrupt));
-
     let info = FileInfo {
         folder_id: file.folder_id,
         path: &file.path,
@@ -273,6 +270,15 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
         modified_ms: file.modified_ms,
         extractor_version: version,
     };
+    // pdfium (C++) çökerse program kapanır ve panik gibi yakalanamaz. İşaret o zaman
+    // kalır, sonraki tarama bu dosyayı atlar.
+    index.mark_reading(&info)?;
+    // Bir belgedeki okuyucu hatası (panik) bütün taramayı düşürmesin.
+    // `AssertUnwindSafe`: panikten sonra yarım kalmış bir veri kullanmadığımızı söyler.
+    let result = catch_unwind(AssertUnwindSafe(|| file.extractor.extract(path)))
+        .unwrap_or(Err(ExtractError::Corrupt));
+    index.unmark_reading(&file.path)?;
+
     match result {
         Ok(pages) => {
             index.save_pages(&info, &pages)?;
@@ -549,6 +555,64 @@ mod tests {
         let (result, read) = fake.scan(&mut index);
         assert_eq!(read, ["b.docx"]);
         assert_eq!(result.progress, progress(3, 3, 2));
+    }
+
+    /// `crashed_file_is_skipped_until_it_changes` bunu ayrı bir süreçte çalıştırır.
+    #[test]
+    #[ignore = "programı kapatır; yalnızca başka bir test çağırır"]
+    fn crash_while_reading() {
+        struct Crash;
+        impl Extractor for Crash {
+            fn version(&self) -> u32 {
+                0
+            }
+            fn extract(&self, path: &Path) -> Result<Vec<Page>, ExtractError> {
+                if path.ends_with("b.docx") {
+                    std::process::exit(42); // pdfium çökmüş gibi: hiçbir şey toparlanmaz
+                }
+                Ok(Vec::new())
+            }
+        }
+        let data = std::env::var("FOSFOR_TEST_DIZIN").unwrap();
+        let mut index = Index::open(Path::new(&data)).unwrap();
+        let folders = index.list_folders().unwrap();
+        let find = |_: &Path| Some(&Crash as &dyn Extractor);
+        let _ = scan_with(&folders, &mut index, &AtomicBool::new(false), |_| {}, find);
+    }
+
+    #[test]
+    fn crashed_file_is_skipped_until_it_changes() {
+        let dir = TempDir::new().unwrap();
+        let data = TempDir::new().unwrap();
+        for name in ["a.docx", "b.docx", "c.docx"] {
+            write(dir.path(), name, "metin");
+        }
+        let path = data.path().join("dizin.db");
+        let index = Index::open(&path).unwrap();
+        index.add_folder(dir.path().to_str().unwrap()).unwrap();
+        drop(index);
+
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "scan::tests::crash_while_reading"])
+            .env("FOSFOR_TEST_DIZIN", &path)
+            .output()
+            .unwrap()
+            .status;
+        assert_eq!(status.code(), Some(42));
+
+        // Program yeniden açıldı: yalnızca çökerten dosya atlanır.
+        let mut index = Index::open(&path).unwrap();
+        let fake = Fake::default();
+        let (result, read) = fake.scan(&mut index);
+        assert_eq!(read, ["c.docx"]);
+        assert_eq!(result.progress, progress(3, 3, 1));
+        assert_eq!(indexed(&index)["b.docx"].as_deref(), Some("corrupt"));
+        assert!(fake.scan(&mut index).1.is_empty());
+
+        // Dosya değişince yeniden denenir.
+        write(dir.path(), "b.docx", "düzeltilmiş metin");
+        assert_eq!(fake.scan(&mut index).1, ["b.docx"]);
+        assert_eq!(indexed(&index)["b.docx"], None);
     }
 
     #[test]

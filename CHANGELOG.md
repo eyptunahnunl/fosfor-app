@@ -15,4 +15,5 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 ### Güvenlik
 
 - Kaldırılan klasördeki belgelerin metni arama dizini dosyasından da temizlenir; dizin klasörü macOS ve Linux'ta öbür kullanıcılara kapalıdır
+- Programın kapanmasına yol açan belge sonraki açılışta atlanır ve okunamayanlar listesine girer; program aynı belgede yeniden kapanmaz
 - Aşırı miktarda metin üreten PDF'ler okunmaz; beklenmeyen hatalarda günlüğe belge içeriği yazılmaz

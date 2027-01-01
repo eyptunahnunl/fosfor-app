@@ -65,7 +65,7 @@ impl AppState {
 
     pub fn shut_down(&self) {
         if let Ok(ready) = self.ready() {
-            ready.scanner.shut_down(SHUT_DOWN_WAIT);
+            ready.shut_down(SHUT_DOWN_WAIT);
         }
     }
 }
@@ -103,6 +103,15 @@ impl Ready {
         self.index
             .lock()
             .map_err(|_| "Arama dizini kullanılamıyor. Programı yeniden başlatın.".to_string())
+    }
+
+    fn shut_down(&self, timeout: Duration) {
+        self.scanner.shut_down(timeout);
+        // Büyük bir dosya süre içinde bitmediyse işareti kalır. Kullanıcı programı
+        // kapattı diye sağlam dosya sonraki açılışta bozuk sayılmasın.
+        if let Err(error) = self.index().and_then(|i| i.forget_reading().map_err(text)) {
+            eprintln!("{error}");
+        }
     }
 
     fn folders(&self) -> Result<Vec<Folder>, String> {
@@ -532,6 +541,29 @@ mod tests {
         assert_eq!(found("alacak"), 0);
         assert!(ready.folders().unwrap().is_empty());
         assert!(documents.join("sozlesme.docx").is_file());
+    }
+
+    #[test]
+    fn normal_exit_does_not_blame_the_file_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = Ready::open(dir.path(), |_| {}).unwrap();
+        let index = ready.index().unwrap();
+        let info = FileInfo {
+            folder_id: index.add_folder("/belgeler").unwrap(),
+            path: "/belgeler/buyuk.pdf",
+            kind: DocKind::Pdf,
+            size: 1,
+            modified_ms: 5,
+            extractor_version: 1,
+        };
+        index.mark_reading(&info).unwrap();
+        drop(index);
+
+        ready.shut_down(Duration::ZERO);
+
+        let mut index = ready.index().unwrap();
+        index.fail_unfinished().unwrap();
+        assert!(index.list_unreadable().unwrap().is_empty());
     }
 
     /// Tarama sürerken kaldırılan klasör geri gelmez, kalan klasör taranır.
