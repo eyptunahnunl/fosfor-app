@@ -1,0 +1,4 @@
+# Git satır sonlarını çevirirse belgeler bozulur (PDF'in bir kısmı düz metindir).
+*.docx binary
+*.pdf binary
+*.udf binary
