@@ -29,3 +29,6 @@ dist-ssr
 .env.*
 *.key
 *.pem
+
+# Agent çalışma kopyaları
+.claude/worktrees/
