@@ -16,11 +16,12 @@ Bu bir plandır; henüz yalnızca Tauri şablonu var.
 
 ```rust
 trait Extractor {
-    fn extract(&self, path: &Path) -> Result<Vec<Page>>;
+    fn version(&self) -> u32;
+    fn extract(&self, path: &Path) -> Result<Vec<Page>, ExtractError>;
 }
 ```
 
-Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır.
+Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz.
 
 ## Türkçe arama
 
