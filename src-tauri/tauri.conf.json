@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Fosfor",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "identifier": "com.tunadev.fosfor",
   "build": {
     "beforeDevCommand": "node src-tauri/scripts/pdfium-indir.mjs && npm run dev",
