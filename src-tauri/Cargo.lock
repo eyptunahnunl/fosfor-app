@@ -1006,6 +1006,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tempfile",
+ "walkdir",
  "zip",
 ]
 

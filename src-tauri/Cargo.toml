@@ -31,6 +31,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+walkdir = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -38,7 +39,8 @@ rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# `panic = "abort"` bilerek yok: tarama, bir okuyucunun paniğini `catch_unwind` ile
+# yakalayıp dosyayı "bozuk" sayar. abort olsaydı panik bütün programı kapatırdı.
 strip = true
 
 [dev-dependencies]

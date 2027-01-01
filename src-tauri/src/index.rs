@@ -359,6 +359,42 @@ fn reason_name(reason: ExtractError) -> &'static str {
     }
 }
 
+/// Dizindeki bir dosyanın, yeniden okunup okunmayacağını belirleyen bilgileri.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileStamp {
+    pub id: i64,
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: i64,
+    pub extractor_version: u32,
+    /// `ExtractError` adı (`corrupt` gibi); okunan dosyada `None`.
+    pub unreadable_reason: Option<String>,
+}
+
+// İkinci bir `impl` bloğu: tarama için eklenen sorgular.
+impl Index {
+    /// Klasöre ait dosyalar.
+    pub fn file_stamps(&self, folder_id: i64) -> Result<Vec<FileStamp>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, path, size, modified_ms, extractor_version, unreadable_reason
+             FROM files WHERE folder_id = ?1",
+        )?;
+        let stamps = statement
+            .query_map([folder_id], |row| {
+                Ok(FileStamp {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    size: row.get(2)?,
+                    modified_ms: row.get(3)?,
+                    extractor_version: row.get(4)?,
+                    unreadable_reason: row.get(5)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(stamps)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
