@@ -19,7 +19,7 @@ Bitti: kurulu 0.0.1, butonla 0.0.2'ye geçiyor.
 
 ## 2. Belge okuma
 - [x] `Extractor` arayüzü ve docx okuyucu
-- [ ] PDF okuyucu, sayfa numarasıyla
+- [x] PDF okuyucu, sayfa numarasıyla
 - [x] UDF okuyucu
 
 Bitti: test belgelerinin metni doğru çıkıyor.
