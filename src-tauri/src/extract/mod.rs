@@ -2,6 +2,7 @@
 
 mod docx;
 mod pdf;
+mod udf;
 
 use std::io;
 use std::path::Path;
@@ -68,6 +69,7 @@ pub fn extractor_for(path: &Path) -> Option<&'static dyn Extractor> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {
         "docx" => Some(&docx::DocxExtractor),
+        "udf" => Some(&udf::UdfExtractor),
         "pdf" => Some(&pdf::PdfExtractor),
         _ => None,
     }
@@ -81,6 +83,7 @@ mod tests {
     fn uzantiya_gore_okuyucu_secer() {
         assert!(extractor_for(Path::new("a.docx")).is_some());
         assert!(extractor_for(Path::new("A.DOCX")).is_some());
+        assert!(extractor_for(Path::new("a.udf")).is_some());
         assert!(extractor_for(Path::new("a.pdf")).is_some());
         assert!(extractor_for(Path::new("a.txt")).is_none());
         assert!(extractor_for(Path::new("docx")).is_none());

@@ -84,4 +84,4 @@ Parolayla açılırsa: `Bu metin parola olmadan okunamaz.`
 2. `Davacının alacağı, taraflar arasındaki hizmet sözleşmesinden doğmuştur.`
 3. `Faiz < %10 & masraflar dâhil değildir.`
 
-**Bu dosya gerçek UYAP editörü çıktısıyla doğrulanmadı.** Herkese açık bilgiye göre üretildi: UDF, içinde `content.xml` bulunan bir zip'tir; metnin tamamı tek bir CDATA bloğundadır ve paragraflar bu metne `startOffset` ve `length` ile bakar. Öznitelik adlarının geri kalanı, biçim numarası ve paragraf sonundaki `\n` varsayımdır. Gerçek bir örnek bulununca yeniden bakılmalıdır.
+**Okuyucu gerçek UYAP editörü çıktısıyla denenmedi.** Bu dosya herkese açık bilgiye göre üretildi. Açık kaynak UDF araçları (UDF-Toolkit, udfpdf, udf-tools) şunlarda uyuşuyor: UDF, içinde `content.xml` bulunan bir zip'tir; metnin tamamı tek bir CDATA bloğundadır ve üst bilgi, gövde, tablo ve alt bilgi paragrafları bu metne `startOffset` ve `length` ile bakar. Konumların birimi kesin değil: araçlar karakter (kod noktası) sayıyor, UYAP editörü Java olduğu için okuyucu UTF-16 birimi sayıyor. İkisi yalnızca emoji gibi karakterlerde ayrılır. Gerçek bir örnek bulununca yeniden bakılmalıdır.
