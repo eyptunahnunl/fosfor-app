@@ -5,7 +5,7 @@ Güncelleme 1. aşamada kurulur; böylece ilk teslim edilen sürüm sonradan gü
 ## 0. Hazırlık
 - [ ] Ad kontrolü: GitHub ve marka
 - [x] MIT lisansıyla herkese açık repoyu aç
-- [ ] Uydurma test belgeleri hazırla (docx, metinli PDF, taranmış PDF, UDF)
+- [x] Uydurma test belgeleri hazırla (docx, metinli PDF, taranmış PDF, UDF)
 
 Bitti: repo açık, test klasörü içinde.
 
