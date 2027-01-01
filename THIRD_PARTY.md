@@ -3,3 +3,14 @@
 Bağımlılıkların tam listesi `package-lock.json` ve `src-tauri/Cargo.lock` dosyalarındadır. Her biri kendi lisansına tabidir.
 
 Repoya başka bir projeden kopyalanan kod, kaynak adresi, telif satırı ve lisans metniyle buraya yazılır. Uygulama iskeleti `create-tauri-app` şablonundan üretildi; bunun dışında kopyalanmış kod yok.
+
+## pdfium
+
+PDF okumak için kullanılan hazır derlenmiş kütüphane. Repoda durmaz; `src-tauri/scripts/pdfium-indir.mjs` sabit bir sürümünü indirir ve kurulum paketine ekler.
+
+| | Kaynak | Lisans |
+| --- | --- | --- |
+| pdfium | <https://pdfium.googlesource.com/pdfium/> | BSD-3-Clause ve Apache-2.0 |
+| Derleme (sürüm `chromium/8179`) | <https://github.com/bblanchon/pdfium-binaries> | MIT, Copyright 2014-2025 Benoit Blanchon |
+
+pdfium'un ve içindeki kütüphanelerin (FreeType, ICU, libjpeg-turbo, OpenJPEG, zlib ve diğerleri) lisans metinleri indirilen arşivden alınır ve programla birlikte `pdfium/LICENSE` ve `pdfium/licenses/` içinde dağıtılır.

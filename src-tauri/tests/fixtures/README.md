@@ -16,6 +16,7 @@ Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen 
 | `tablo.docx` | Paragraflar ve 3×2 tablo | 9 paragraf |
 | `bozuk.docx` | `sozlesme.docx` dosyasının ilk yarısı; zip olarak açılamaz | Okunamaz: `corrupt` |
 | `iki-sayfa.pdf` | Metinli, iki sayfa | 2 sayfa |
+| `zor-duzen.pdf` | Satır sonunda tireyle bölünmüş kelime, boş 2. sayfa, sol alt köşesi (0, 0) olmayan sayfalar | Metinli 2 sayfa: 1 ve 3 |
 | `taranmis.pdf` | Tek sayfa, yalnızca görüntü; görüntüde "TARAMA" yazar | Okunamaz: `no_text` |
 | `parolali.pdf` | Açılış parolası `fosfor-test` (128 bit RC4) | Parolasız açılamaz: `encrypted` |
 | `dilekce.udf` | Zip içinde `content.xml` | 3 paragraf |
@@ -66,6 +67,12 @@ Ağaç, çığ, ölçü ve IŞIK.
 ```
 
 PDF kütüphanesi satır sonunu `\r\n` verebilir; testte satır satır karşılaştırın.
+
+### `zor-duzen.pdf`
+
+- Sayfa 1: `Kiracının alacağı ödenir.` (dosyada `alaca-` ve `ğı` ayrı satırlardadır)
+- Sayfa 2: boş; sonuçta yer almaz
+- Sayfa 3: `Üçüncü sayfa.`
 
 ### `parolali.pdf`
 

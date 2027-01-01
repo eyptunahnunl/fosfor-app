@@ -42,6 +42,9 @@ jobs:
       - run: npm ci
       # Rust derlemesi dist/ klasörünü ister; bu yüzden önce arayüz derlenir.
       - run: npm run build
+      # Kütüphane yoksa derleme ve PDF testleri başarısız olur; sessizce atlanmaz.
+      - name: pdfium indir
+        run: node src-tauri/scripts/pdfium-indir.mjs
       - run: npm test
       - name: cargo fmt
         working-directory: src-tauri

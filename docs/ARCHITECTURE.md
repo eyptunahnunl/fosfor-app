@@ -21,7 +21,9 @@ trait Extractor {
 }
 ```
 
-Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz.
+Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
+
+pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüphane açılışta paketteki `pdfium/` klasöründen yüklenir; yüklenemezse PDF'ler `io` nedeniyle okunamayanlara düşer.
 
 ## Türkçe arama
 
