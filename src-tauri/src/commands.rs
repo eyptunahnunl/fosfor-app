@@ -78,6 +78,7 @@ impl Ready {
     ) -> Result<Ready, String> {
         fs::create_dir_all(dir)
             .map_err(|error| format!("Uygulamanın veri klasörü oluşturulamadı: {error}"))?;
+        make_private(dir);
         let path = dir.join("dizin.db");
         let index = Index::open(&path).map_err(text)?;
         let unreadable = index.counts().map_err(text)?.unreadable;
@@ -132,6 +133,18 @@ impl Ready {
         })
     }
 }
+
+/// Dizin belgelerin metnini içerir; bilgisayardaki öbür kullanıcılar okuyamasın.
+/// Ayarlanamazsa (bazı disk biçimleri izin tutmaz) program yine çalışır.
+#[cfg(unix)]
+fn make_private(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+}
+
+/// Windows'ta AppData klasörü zaten yalnızca kullanıcının kendisine açıktır.
+#[cfg(not(unix))]
+fn make_private(_dir: &Path) {}
 
 /// Hatayı kullanıcıya gösterilecek metne çevirir.
 fn text(error: impl ToString) -> String {
@@ -343,6 +356,20 @@ mod tests {
         let data = dir.path().join("yeni/klasor");
         assert!(Ready::open(&data, |_| {}).is_ok());
         assert!(data.join("dizin.db").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_folder_is_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("veri");
+        // Eski sürümün açık izinle oluşturduğu klasör de kapatılır.
+        fs::create_dir(&data).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
+        Ready::open(&data, |_| {}).unwrap();
+        let mode = fs::metadata(&data).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

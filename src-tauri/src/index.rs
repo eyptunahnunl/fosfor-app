@@ -208,6 +208,9 @@ impl Index {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // SQLite yabancı anahtarları her bağlantıda ayrıca açmayı ister.
         conn.pragma_update(None, "foreign_keys", true)?;
+        // Silinen metnin üstüne sıfır yazılır. Yoksa kaldırılan klasördeki belgelerin
+        // metni, yeri yeniden kullanılana kadar dizin dosyasında okunabilir kalırdı.
+        conn.pragma_update(None, "secure_delete", true)?;
 
         for (done, sql) in MIGRATIONS.iter().enumerate().skip(version) {
             // Adım ve yeni sürüm numarası birlikte yazılır; yarıda kalırsa ikisi de geri alınır.
@@ -797,6 +800,27 @@ mod tests {
 
         let index = Index::open(&path).unwrap();
         assert_eq!(index.list_folders().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn removed_text_does_not_stay_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dizin.db");
+        let mut index = Index::open(&path).unwrap();
+        let folder = index.add_folder("/belgeler").unwrap();
+        let text = "Gizlikelime burada geçiyor. ".repeat(50);
+        for i in 0..20 {
+            let name = format!("/belgeler/{i}.docx");
+            index
+                .save_pages(&file(folder, &name), &pages(&[&text]))
+                .unwrap();
+        }
+        index.remove_folder(folder).unwrap();
+        drop(index); // son bağlantı kapanınca WAL ana dosyaya işlenir ve silinir
+
+        let content = std::fs::read(&path).unwrap();
+        let word = b"Gizlikelime";
+        assert!(!content.windows(word.len()).any(|part| part == word));
     }
 
     #[test]

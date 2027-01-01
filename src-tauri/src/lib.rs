@@ -6,10 +6,22 @@ pub mod scan;
 pub mod scanner;
 pub mod snippet;
 
+use std::panic::{PanicHookInfo, set_hook};
+
 use tauri::{Manager, RunEvent};
+
+/// Panik mesajı belgeden bir parça içerebilir (örneğin metin bölme hatası) ve Linux'ta
+/// sistem günlüğüne yazılır. Bu yüzden yalnızca kodun neresinde olduğu yazılır.
+fn panic_report(info: &PanicHookInfo) -> String {
+    match info.location() {
+        Some(place) => format!("Beklenmeyen hata: {}:{}", place.file(), place.line()),
+        None => "Beklenmeyen hata".to_string(),
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    set_hook(Box::new(|info| eprintln!("{}", panic_report(info))));
     tauri::Builder::default()
         // Dosyayı varsayılan programda açma ve klasöründe gösterme.
         .plugin(tauri_plugin_opener::init())
@@ -50,4 +62,33 @@ pub fn run() {
                 app.state::<commands::AppState>().shut_down();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn panic_report_has_no_message() {
+        let (sender, reports) = channel();
+        let previous = std::panic::take_hook();
+        set_hook(Box::new(move |info| {
+            // Aynı anda çalışan başka testlerin panikleri karışmasın.
+            if std::thread::current().name() == Some("gizli-panik") {
+                let _ = sender.send(panic_report(info));
+            }
+        }));
+        let thread = std::thread::Builder::new()
+            .name("gizli-panik".to_string())
+            .spawn(|| panic!("belgeden bir cümle"))
+            .unwrap();
+        assert!(thread.join().is_err());
+        set_hook(previous);
+
+        let report = reports.recv().unwrap();
+        assert!(report.contains("lib.rs"), "{report}");
+        assert!(!report.contains("cümle"), "{report}");
+    }
 }
