@@ -1,6 +1,13 @@
 // Rust tarafıyla tek temas noktası. Tipler docs/ARCHITECTURE.md "Komut sözleşmesi" ile aynıdır.
-import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { desktopDir, documentDir, downloadDir } from "@tauri-apps/api/path";
+import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check } from "@tauri-apps/plugin-updater";
+import { percentOf } from "./text";
 
 export type DocKind = "docx" | "pdf" | "udf";
 
@@ -34,10 +41,50 @@ export interface SearchResult {
   indexed: number; // dizindeki toplam dosya sayısı
 }
 
+export interface Folder {
+  id: number;
+  path: string;
+  available: boolean;
+  fileCount: number;
+}
+
+export interface ScanStatus {
+  state: "idle" | "scanning";
+  done: number;
+  total: number;
+  unreadable: number;
+}
+
+export type UnreadableReason = "encrypted" | "corrupt" | "no_text" | "io";
+
+export interface UnreadableFile {
+  fileId: number;
+  path: string;
+  name: string;
+  reason: UnreadableReason;
+}
+
+export interface DefaultFolder {
+  name: string; // ekranda görünen Türkçe ad
+  path: string;
+}
+
+export interface AvailableUpdate {
+  version: string;
+  // İndirir, kurar ve programı yeniden başlatır. percent boyut bilinmiyorsa null'dır.
+  install(onProgress: (percent: number | null) => void): Promise<void>;
+}
+
 interface Commands {
   search(args: { query: string; kind: DocKind | null; limit: number }): Promise<SearchResult>;
   preview(args: { fileId: number; query: string }): Promise<Snippet[]>;
   open_file(args: { fileId: number }): Promise<void>;
+  list_folders(): Promise<Folder[]>;
+  add_folder(args: { path: string }): Promise<Folder>;
+  remove_folder(args: { id: number }): Promise<void>;
+  scan_start(): Promise<void>;
+  scan_status(): Promise<ScanStatus>;
+  list_unreadable(): Promise<UnreadableFile[]>;
 }
 
 // --- Sahte katman: uydurma veri. Gerçek dosya, kişi veya yol içermez. ---
@@ -141,6 +188,39 @@ function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
 
 const queryWords = (query: string): string[] => fold(query).match(/[a-z0-9]+/g) ?? [];
 
+// Tarayıcıda ilk açılışı görmek için adrese ?ilk ekleyin.
+const firstRun = typeof location !== "undefined" && location.search.includes("ilk");
+
+let fakeFolders: Folder[] = firstRun
+  ? []
+  : [
+      { id: 1, path: "/home/ornek/Masaüstü", available: true, fileCount: 4 },
+      { id: 2, path: "/home/ornek/Belgeler", available: true, fileCount: 1 },
+      { id: 3, path: "/home/ornek/İndirilenler", available: false, fileCount: 1 },
+    ];
+let nextFolderId = 4;
+
+const fakeUnreadable: UnreadableFile[] = (
+  [
+    [6, "Masaüstü/Taramalar/Tazminat ödeme dekontu.pdf", "no_text"],
+    [7, "Masaüstü/Davalar/2026-114/Vekaletname.pdf", "no_text"],
+    [8, "İndirilenler/Banka hesap dökümü.pdf", "encrypted"],
+    [9, "Belgeler/Sözleşmeler/Sözleşme eski sürüm.docx", "corrupt"],
+    [10, "Belgeler/Arşiv/Eski tutanak.udf", "io"],
+  ] as const
+).map(([fileId, relative, reason]) => {
+  const path = `/home/ornek/${relative}`;
+  return { fileId, path, name: fileName(path), reason };
+});
+
+let fakeScan: ScanStatus = { state: "idle", done: 0, total: 0, unreadable: fakeUnreadable.length };
+const scanListeners = new Set<(status: ScanStatus) => void>();
+
+function setFakeScan(status: ScanStatus) {
+  fakeScan = status;
+  scanListeners.forEach((listener) => listener(status));
+}
+
 // Hata durumunu denemek için arama kutusuna "hata" yazın.
 const fakeCommands: Commands = {
   async search({ query, kind, limit }) {
@@ -171,28 +251,127 @@ const fakeCommands: Commands = {
     return doc ? fakeSnippets(doc, queryWords(query)) : [];
   },
   async open_file() {},
+  async list_folders() {
+    return [...fakeFolders];
+  },
+  async add_folder({ path }) {
+    if (fakeFolders.some((f) => f.path === path)) throw "Bu klasör zaten listede.";
+    const folder = { id: nextFolderId++, path, available: true, fileCount: 0 };
+    fakeFolders = [...fakeFolders, folder];
+    return folder;
+  },
+  async remove_folder({ id }) {
+    fakeFolders = fakeFolders.filter((f) => f.id !== id);
+  },
+  async scan_start() {
+    if (fakeScan.state === "scanning") return;
+    const total = 200;
+    setFakeScan({ ...fakeScan, state: "scanning", done: 0, total });
+    const timer = setInterval(() => {
+      const done = Math.min(total, fakeScan.done + 10);
+      if (done === total) clearInterval(timer);
+      setFakeScan({ ...fakeScan, state: done === total ? "idle" : "scanning", done });
+    }, 150);
+  },
+  async scan_status() {
+    return fakeScan;
+  },
+  async list_unreadable() {
+    return fakeUnreadable;
+  },
 };
 
 // --- Sahte katmanın sonu ---
 
-// Backend hazır olunca false yapılır; sahte katman o zaman silinebilir.
-const USE_FAKE = true;
+// Tauri penceresinde gerçek komutlar, tarayıcıda (npm run dev) sahte katman kullanılır.
+const USE_FAKE = !isTauri();
 
 const realCommands: Commands = {
   search: (args) => invoke("search", args),
   preview: (args) => invoke("preview", args),
   open_file: (args) => invoke("open_file", args),
+  list_folders: () => invoke("list_folders"),
+  add_folder: (args) => invoke("add_folder", args),
+  remove_folder: (args) => invoke("remove_folder", args),
+  scan_start: () => invoke("scan_start"),
+  scan_status: () => invoke("scan_status"),
+  list_unreadable: () => invoke("list_unreadable"),
 };
 
 const commands: Commands = USE_FAKE ? fakeCommands : realCommands;
 
 export const search = (query: string, kind: DocKind | null, limit: number) =>
   commands.search({ query, kind, limit });
-
 export const preview = (fileId: number, query: string) => commands.preview({ fileId, query });
-
 export const openFile = (fileId: number) => commands.open_file({ fileId });
+export const listFolders = () => commands.list_folders();
+export const addFolder = (path: string) => commands.add_folder({ path });
+export const removeFolder = (id: number) => commands.remove_folder({ id });
+export const scanStart = () => commands.scan_start();
+export const scanStatus = () => commands.scan_status();
+export const listUnreadable = () => commands.list_unreadable();
 
-// Rust komutu değil: opener eklentisiyle dosyayı klasöründe gösterir.
+// Dinlemeyi bırakan işlevi döner.
+export async function onScanProgress(listener: (status: ScanStatus) => void): Promise<() => void> {
+  if (USE_FAKE) {
+    scanListeners.add(listener);
+    return () => void scanListeners.delete(listener);
+  }
+  return listen<ScanStatus>("scan-progress", (event) => listener(event.payload));
+}
+
+// Aşağıdakiler Rust komutu değil, Tauri ve eklenti çağrılarıdır.
+
+// Dosyayı klasöründe gösterir.
 export const revealFile = (path: string): Promise<void> =>
   USE_FAKE ? Promise.resolve() : revealItemInDir(path);
+
+// Kullanıcı vazgeçerse null döner.
+export const pickFolder = (): Promise<string | null> =>
+  USE_FAKE ? Promise.resolve("/home/ornek/Arşiv") : open({ directory: true, title: "Klasör seçin" });
+
+export async function defaultFolders(): Promise<DefaultFolder[]> {
+  const known: [string, () => Promise<string>, string][] = [
+    ["Masaüstü", desktopDir, "/home/ornek/Masaüstü"],
+    ["Belgeler", documentDir, "/home/ornek/Belgeler"],
+    ["İndirilenler", downloadDir, "/home/ornek/İndirilenler"],
+  ];
+  // Bu sistemde bulunmayan klasör listeye girmez.
+  const found = await Promise.allSettled(
+    known.map(async ([name, dir, fake]) => ({ name, path: USE_FAKE ? fake : await dir() })),
+  );
+  return found.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+}
+
+export const appVersion = (): Promise<string> => (USE_FAKE ? Promise.resolve("0.1.0") : getVersion());
+
+// Güncel sürümdeyse null döner.
+export async function checkUpdate(): Promise<AvailableUpdate | null> {
+  if (USE_FAKE) {
+    return {
+      version: "0.2.0",
+      async install(onProgress) {
+        for (const percent of [0, 35, 70, 100]) {
+          onProgress(percent);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+        throw "Tarayıcıda güncelleme kurulamaz.";
+      },
+    };
+  }
+  const update = await check();
+  if (!update) return null;
+  return {
+    version: update.version,
+    async install(onProgress) {
+      let total = 0;
+      let received = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") total = event.data.contentLength ?? 0;
+        if (event.event === "Progress") received += event.data.chunkLength;
+        onProgress(percentOf(received, total));
+      });
+      await relaunch();
+    },
+  };
+}

@@ -1,5 +1,5 @@
 // Arayüzden bağımsız küçük yardımcılar; birim testleri text.test.ts içinde.
-import type { Highlight, Snippet } from "./api";
+import type { DefaultFolder, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
 
 export interface Segment {
   text: string;
@@ -43,4 +43,64 @@ export const dateLabel = (ms: number) => dateFormat.format(ms);
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.
 export function moveSelection(index: number, delta: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index + delta));
+}
+
+// Toplam bilinmiyorsa null döner.
+export function percentOf(done: number, total: number): number | null {
+  return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null;
+}
+
+export function scanMessage({ state, done, total }: ScanStatus): string {
+  if (state === "idle") return "Tarama bitti.";
+  const percent = percentOf(done, total);
+  return percent === null ? "Dosyalar sayılıyor…" : `%${percent} hazır.`;
+}
+
+export const REASONS: Record<UnreadableReason, string> = {
+  encrypted: "Parola korumalı",
+  corrupt: "Bozuk",
+  no_text: "Taranmış, içinde metin yok",
+  io: "Dosyaya erişilemedi",
+};
+
+// Varsayılan klasörler Türkçe adıyla, ötekiler yoluna göre yazılır.
+export function folderName(path: string, known: DefaultFolder[]): string {
+  const clean = (p: string) => p.replace(/[/\\]+$/, "");
+  const match = known.find((f) => clean(f.path) === clean(path));
+  return match ? match.name : folderLabel(`${clean(path)}/_`) || path;
+}
+
+export interface FolderChoice extends DefaultFolder {
+  on: boolean;
+}
+
+// Seçilen klasörü listeye işaretli ekler; zaten listedeyse yalnızca işaretler.
+export function addChoice(choices: FolderChoice[], path: string): FolderChoice[] {
+  return choices.some((c) => c.path === path)
+    ? choices.map((c) => (c.path === path ? { ...c, on: true } : c))
+    : [...choices, { path, name: folderName(path, []), on: true }];
+}
+
+export type UpdateState =
+  | { step: "checking" }
+  | { step: "current" }
+  | { step: "available"; version: string }
+  | { step: "downloading"; percent: number | null }
+  | { step: "error"; message: string };
+
+export function updateMessage(update: UpdateState): string {
+  switch (update.step) {
+    case "checking":
+      return "Güncelleme denetleniyor…";
+    case "current":
+      return "Fosfor güncel.";
+    case "available":
+      return `Yeni sürüm hazır: ${update.version}`;
+    case "downloading": {
+      const percent = update.percent === null ? "" : ` (%${update.percent})`;
+      return `Güncelleme indiriliyor${percent}. Bitince Fosfor yeniden açılacak.`;
+    }
+    case "error":
+      return `Güncelleme yapılamadı: ${update.message}`;
+  }
 }
