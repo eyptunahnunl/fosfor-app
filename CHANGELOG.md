@@ -4,13 +4,21 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ## [Yayımlanmadı]
 
+## [0.1.0] - 2027-01-01
+
+İlk sürüm.
+
 ### Eklendi
 
-- Tauri 2, React ve TypeScript ile uygulama iskeleti
-- Arama ekranı: sonuç listesi, dosya türü süzgeci, eşleşen cümleleri vurgulayan önizleme ve klavye ile kullanım
-- İlk açılışta klasör seçimi ve tarama ilerlemesi, Ayarlar ekranı, okunamayan dosyalar listesi ve uygulama içinden güncelleme
-- Belgelerin içinde ve adında Türkçe arama: ek almış kelimeleri bulur (`sozlesme` → `Sözleşmesi`), tırnak içindeki ifadeyi aynen arar, eşleşen cümleleri gösterir
-- Seçilen klasörlerdeki Word, PDF ve UDF belgeleri arka planda taranır; program her açılışta yalnızca yeni ve değişen dosyaları okur
+- Word (.docx), metinli PDF ve UDF belgelerinin içinde ve dosya adlarında arama
+- Türkçe harf yazmadan arama (`sozlesme` → `Sözleşmesi`), kelimenin başından eşleştirme, tırnakla aynen ifade arama
+- Kelimenin geçtiği cümleleri işaretleyerek gösteren önizleme; PDF'te sayfa, Word ve UDF'de paragraf numarası
+- Belgeyi açma ve klasöründe gösterme, dosya türüne göre süzme, klavyeyle kullanım
+- İlk açılışta klasör seçimi, tarama ilerlemesi ve sonradan yeniden tarama
+- Okunamayan dosyaların nedeniyle birlikte ayrı listesi
+- Program içinden güncelleme
+- Windows, macOS ve Linux paketleri
+- Her açılışta yalnızca yeni ve değişen dosyaların okunması
 - Yalnızca bulutta duran OneDrive ve iCloud dosyaları indirilmez; okunamayanlar listesinde gösterilir
 
 ### Güvenlik
@@ -18,3 +26,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 - Kaldırılan klasördeki belgelerin metni arama dizini dosyasından da temizlenir; dizin klasörü macOS ve Linux'ta öbür kullanıcılara kapalıdır
 - Programın kapanmasına yol açan belge sonraki açılışta atlanır ve okunamayanlar listesine girer; program aynı belgede yeniden kapanmaz
 - Aşırı miktarda metin üreten PDF'ler okunmaz; beklenmeyen hatalarda günlüğe belge içeriği yazılmaz
+
+### Bilinen sınırlar
+
+- Taranmış belgelerdeki yazı okunmaz (OCR yok); bu dosyalar yalnızca adıyla bulunur.
+- Eski Word biçimi (.doc) desteklenmez.
+- Yalnızca bulutta duran OneDrive ve iCloud dosyaları indirilmez; bilgisayara indirilene kadar yalnızca adıyla bulunur.
+- Word belgelerinde üst bilgi, alt bilgi ve dipnotlar aranmaz.
+- UDF okuma gerçek bir UYAP dosyasıyla doğrulanmadı.
+- Paketler Microsoft ve Apple sertifikasıyla imzalı değil; ilk açılışta uyarı çıkar.
