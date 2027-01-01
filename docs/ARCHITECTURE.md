@@ -44,3 +44,77 @@ Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun 
 - Sürüm etiketi (`v0.2.0`) gönderilince GitHub Actions üç platformu derler, imzalar, yayımlar.
 - Anahtar `npm run tauri signer generate` ile üretilir; derlemede `TAURI_SIGNING_PRIVATE_KEY` secret olarak verilir. Anahtar kaybolursa kurulu programlar güncellenemez.
 - `endpoints` listesinde yalnızca GitHub adresi olur.
+
+## Rust modülleri
+
+| Modül | İş |
+| --- | --- |
+| `extract/` | `Extractor` arayüzü; `docx.rs`, `pdf.rs`, `udf.rs` |
+| `normalize.rs` | Türkçe sadeleştirme ve sorgu üretimi |
+| `index.rs` | SQLite şeması, yazma, arama |
+| `scan.rs` | Klasör tarama ve değişiklik karşılaştırma |
+| `commands.rs` | Arayüze açılan Tauri komutları |
+
+Uydurma test belgeleri `src-tauri/tests/fixtures/` içinde durur.
+
+## Komut sözleşmesi
+
+Arayüz Rust tarafını yalnızca bu komutlarla çağırır. Alan adları JSON'da camelCase'tir (`#[serde(rename_all = "camelCase")]`). Komutlar `Result<T, String>` döner; hata metni kullanıcıya gösterilebilir Türkçe bir cümledir.
+
+Arayüz bu tipleri `src/api.ts` içinde tutar ve `invoke` çağrılarını yalnızca oradan yapar. Backend hazır olmayan komutlar için aynı dosyada uydurma veri dönen bir sahte katman kullanılır.
+
+```ts
+type DocKind = "docx" | "pdf" | "udf";
+
+// start ve end, text içinde UTF-16 birimi cinsindendir; JS'te text.slice(start, end) eşleşmeyi verir.
+interface Highlight { start: number; end: number }
+
+interface Snippet {
+  text: string;            // özgün metinden cümle
+  highlights: Highlight[];
+  page: number | null;      // PDF
+  paragraph: number | null; // docx ve UDF
+}
+
+interface SearchHit {
+  fileId: number;
+  path: string;
+  name: string;
+  kind: DocKind;
+  modifiedMs: number;   // Unix zamanı, milisaniye
+  matchCount: number;
+  snippets: Snippet[];  // en fazla 3
+  nameOnly: boolean;    // yalnızca dosya adı eşleşti (örneğin taranmış PDF)
+}
+
+interface SearchResult { hits: SearchHit[]; total: number }
+
+interface Folder { id: number; path: string; available: boolean; fileCount: number }
+
+interface ScanStatus {
+  state: "idle" | "scanning";
+  done: number;
+  total: number;
+  unreadable: number;
+}
+
+interface UnreadableFile {
+  path: string;
+  name: string;
+  reason: "encrypted" | "corrupt" | "no_text" | "io";
+}
+```
+
+| Komut | Parametre | Dönüş |
+| --- | --- | --- |
+| `search` | `query: string, limit: number` | `SearchResult` |
+| `preview` | `fileId: number, query: string` | `Snippet[]` (belgedeki tüm eşleşmeler) |
+| `open_file` | `fileId: number` | `void` |
+| `list_folders` | | `Folder[]` |
+| `add_folder` | `path: string` | `Folder` |
+| `remove_folder` | `id: number` | `void` |
+| `scan_start` | | `void` |
+| `scan_status` | | `ScanStatus` |
+| `list_unreadable` | | `UnreadableFile[]` |
+
+Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater` ile arayüzden çağrılır.
