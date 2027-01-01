@@ -32,7 +32,7 @@ Bitti: test belgelerinin metni doğru çıkıyor.
 Bitti: "sozlesme" yazınca "Sözleşmesi" bulunuyor.
 
 ## 4. Arayüz
-- [ ] Arama, liste, önizleme
+- [x] Arama, liste, önizleme
 - [ ] İlk açılış, ayarlar, okunamayanlar ekranları
 
 Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
