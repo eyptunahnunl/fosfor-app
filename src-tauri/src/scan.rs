@@ -39,8 +39,9 @@ pub struct ScanResult {
 /// Verilen klasörleri tarar ve dizini günceller.
 ///
 /// - Boyutu, değiştirilme zamanı ve okuyucu sürümü aynı olan dosya yeniden okunmaz.
-///   Daha önce `io` hatası verenler yeniden denenir: izin gibi sorunlar dosyayı
+///   Daha önce `io` veya `online_only` olanlar yeniden denenir: bunlar dosyayı
 ///   değiştirmeden düzelebilir.
+/// - Yalnızca bulutta duran dosya açılmaz, `online_only` diye kaydedilir.
 /// - Diskte artık olmayan dosyalar dizinden silinir. Erişilemeyen bir klasörün
 ///   (çıkarılmış USB, izin yok) altındaki kayıtlar silinmez.
 /// - Yalnızca dizin hatasında `Err` döner; dosya hataları taramayı durdurmaz.
@@ -60,6 +61,8 @@ struct Found<'a> {
     kind: DocKind,
     size: u64,
     modified_ms: i64,
+    /// İçeriği bu bilgisayarda değil; açmak indirme başlatır.
+    online_only: bool,
     extractor: &'a dyn Extractor,
 }
 
@@ -177,6 +180,7 @@ fn walk_folders<'a>(
                     kind,
                     size: metadata.len(),
                     modified_ms: modified_ms(&metadata),
+                    online_only: is_online_only(&metadata),
                     extractor,
                 });
             }
@@ -209,6 +213,45 @@ fn has_hidden_attribute(entry: &DirEntry) -> bool {
 #[cfg(not(windows))]
 fn has_hidden_attribute(_entry: &DirEntry) -> bool {
     false
+}
+
+// Yalnızca bulutta duran dosyalar (OneDrive "Dosya İsteğe Bağlı", iCloud "Mac depolamasını
+// en iyi duruma getir"). Karar yalnızca dosya bilgisinden verilir; dosya açılmaz.
+
+/// Windows. Değerler: Microsoft, "File Attribute Constants",
+/// https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants
+#[cfg(windows)]
+fn is_online_only(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    windows_online_only(metadata.file_attributes())
+}
+
+/// macOS. Bayrak: Apple XNU kaynağı, `bsd/sys/stat.h` (`SF_DATALESS`),
+/// https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stat.h
+#[cfg(target_os = "macos")]
+fn is_online_only(metadata: &Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    macos_online_only(metadata.st_flags())
+}
+
+/// Linux'ta ortak bir işaret yoktur.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn is_online_only(_metadata: &Metadata) -> bool {
+    false
+}
+
+// `test`: karar işlevleri testlerde her platformda derlenir.
+#[cfg(any(windows, test))]
+fn windows_online_only(attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_online_only(flags: u32) -> bool {
+    const SF_DATALESS: u32 = 0x4000_0000;
+    flags & SF_DATALESS != 0
 }
 
 fn doc_kind(path: &Path) -> Option<DocKind> {
@@ -255,21 +298,25 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
         let unchanged = stamp.size == file.size
             && stamp.modified_ms == file.modified_ms
             && stamp.extractor_version == version;
-        let retry = stamp.unreadable_reason.as_deref() == Some("io");
+        // İzin sorunu da indirme de dosyanın boyutunu ve tarihini değiştirmeden çözülebilir.
+        let retry = matches!(
+            stamp.unreadable_reason.as_deref(),
+            Some("io" | "online_only")
+        );
         if unchanged && !retry {
             return Ok(stamp.unreadable_reason.is_some());
         }
     }
 
+    // Açılmadan kaydedilir. Daha önce okunmuş ve değişmemiş dosya buraya gelmez:
+    // metni dizinde kalır, aranmaya devam eder.
+    if file.online_only {
+        index.save_unreadable(&file_info(file, version), ExtractError::OnlineOnly)?;
+        return Ok(true);
+    }
+
     let path = Path::new(&file.path);
-    let info = FileInfo {
-        folder_id: file.folder_id,
-        path: &file.path,
-        kind: file.kind,
-        size: file.size,
-        modified_ms: file.modified_ms,
-        extractor_version: version,
-    };
+    let info = file_info(file, version);
     // pdfium (C++) çökerse program kapanır ve panik gibi yakalanamaz. İşaret o zaman
     // kalır, sonraki tarama bu dosyayı atlar.
     index.mark_reading(&info)?;
@@ -294,6 +341,17 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
             index.save_unreadable(&info, reason)?;
             Ok(true)
         }
+    }
+}
+
+fn file_info<'a>(file: &'a Found, extractor_version: u32) -> FileInfo<'a> {
+    FileInfo {
+        folder_id: file.folder_id,
+        path: &file.path,
+        kind: file.kind,
+        size: file.size,
+        modified_ms: file.modified_ms,
+        extractor_version,
     }
 }
 
@@ -532,6 +590,52 @@ mod tests {
         assert_eq!(fake.scan(&mut index).0.progress, progress(1, 1, 0));
         assert!(fake.scan(&mut index).1.is_empty());
         assert_eq!(names(&index), ["a.docx"]);
+    }
+
+    #[test]
+    fn online_only_flags() {
+        // Sıradan dosya (ARCHIVE), "her zaman bu cihazda tut" (PINNED) ve yalnızca bulutta.
+        assert!(!windows_online_only(0x20));
+        assert!(!windows_online_only(0x0008_0020));
+        assert!(windows_online_only(0x1000));
+        assert!(windows_online_only(0x0040_0020));
+        assert!(!macos_online_only(0));
+        assert!(!macos_online_only(0x8000)); // UF_HIDDEN
+        assert!(macos_online_only(0x4000_0000));
+    }
+
+    // Testte gerçek bir bulut dosyası yaratılamaz; `process` işaretli kayıtla çağrılır.
+    #[test]
+    fn online_only_file_is_not_opened_and_is_read_after_download() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "a.docx", "metin");
+        let mut index = index_of(&[dir.path()]);
+        let folder_id = index.list_folders().unwrap()[0].id;
+        let fake = Fake::default();
+        let path = dir.path().join("a.docx").to_str().unwrap().to_string();
+        let found = |online_only| Found {
+            folder_id,
+            path: path.clone(),
+            kind: DocKind::Docx,
+            size: 5,
+            modified_ms: 1,
+            online_only,
+            extractor: &fake,
+        };
+        let mut run = |online_only| {
+            let stamp = index.file_stamps(folder_id).unwrap().pop();
+            let unreadable = process(&mut index, &found(online_only), stamp.as_ref()).unwrap();
+            let reason = indexed(&index).remove("a.docx").unwrap();
+            (unreadable, reason, fake.read.take().len())
+        };
+
+        let online = (true, Some("online_only".to_string()), 0);
+        assert_eq!(run(true), online);
+        assert_eq!(run(true), online);
+        // İndirildi: boyut ve tarih aynı olsa da okunur.
+        assert_eq!(run(false), (false, None, 1));
+        // Yeniden buluta alındı ama değişmedi: eldeki metin kalır.
+        assert_eq!(run(true), (false, None, 0));
     }
 
     #[test]

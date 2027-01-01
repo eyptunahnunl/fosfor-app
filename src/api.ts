@@ -55,7 +55,7 @@ export interface ScanStatus {
   unreadable: number;
 }
 
-export type UnreadableReason = "encrypted" | "corrupt" | "no_text" | "io";
+export type UnreadableReason = "encrypted" | "corrupt" | "no_text" | "io" | "online_only";
 
 export interface UnreadableFile {
   fileId: number;
@@ -207,6 +207,7 @@ const fakeUnreadable: UnreadableFile[] = (
     [8, "İndirilenler/Banka hesap dökümü.pdf", "encrypted"],
     [9, "Belgeler/Sözleşmeler/Sözleşme eski sürüm.docx", "corrupt"],
     [10, "Belgeler/Arşiv/Eski tutanak.udf", "io"],
+    [11, "Belgeler/Arşiv/Bulut dilekçesi.docx", "online_only"],
   ] as const
 ).map(([fileId, relative, reason]) => {
   const path = `/home/ornek/${relative}`;

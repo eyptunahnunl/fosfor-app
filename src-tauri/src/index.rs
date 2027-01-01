@@ -619,6 +619,7 @@ fn reason_name(reason: ExtractError) -> &'static str {
         ExtractError::Corrupt => "corrupt",
         ExtractError::NoText => "no_text",
         ExtractError::Io => "io",
+        ExtractError::OnlineOnly => "online_only",
     }
 }
 
