@@ -28,6 +28,7 @@ Commit başlıklarında [Conventional Commits](https://www.conventionalcommits.o
 npm ci
 npm run build
 node src-tauri/scripts/pdfium-indir.mjs
+npm test
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings

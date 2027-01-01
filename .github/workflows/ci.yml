@@ -45,6 +45,7 @@ jobs:
       # Kütüphane yoksa derleme ve PDF testleri başarısız olur; sessizce atlanmaz.
       - name: pdfium indir
         run: node src-tauri/scripts/pdfium-indir.mjs
+      - run: npm test
       - name: cargo fmt
         working-directory: src-tauri
         run: cargo fmt --check

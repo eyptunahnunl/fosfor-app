@@ -26,14 +26,14 @@ Bitti: test belgelerinin metni doğru çıkıyor.
 
 ## 3. Dizin ve arama
 - [ ] SQLite şeması ve sürüm numarası
-- [ ] Türkçe sadeleştirme ve birim testleri
+- [x] Türkçe sadeleştirme ve birim testleri
 - [ ] Ön ek araması, tırnakla tam ifade, eşleşen cümle
 
 Bitti: "sozlesme" yazınca "Sözleşmesi" bulunuyor.
 
 ## 4. Arayüz
 - [x] Arama, liste, önizleme
-- [ ] İlk açılış, ayarlar, okunamayanlar ekranları
+- [x] İlk açılış, ayarlar, okunamayanlar ekranları
 
 Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
 
