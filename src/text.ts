@@ -1,5 +1,5 @@
 // Arayüzden bağımsız küçük yardımcılar; birim testleri text.test.ts içinde.
-import type { DefaultFolder, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
+import type { DefaultFolder, DocKind, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
 
 export interface Segment {
   text: string;
@@ -36,10 +36,6 @@ export function whereLabel({ page, paragraph }: Pick<Snippet, "page" | "paragrap
   return "";
 }
 
-const dateFormat = new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
-
-export const dateLabel = (ms: number) => dateFormat.format(ms);
-
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.
 export function moveSelection(index: number, delta: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index + delta));
@@ -61,13 +57,7 @@ export const REASONS: Record<UnreadableReason, string> = {
   corrupt: "Bozuk",
   no_text: "Taranmış, içinde metin yok",
   io: "Dosyaya erişilemedi",
-  online_only: "Yalnızca bulutta duruyor. Bilgisayara indirilince aranabilir.",
-};
-
-// Süzgeç düğmeleri için kısa adlar; yazılmayanlar REASONS ile aynıdır.
-export const REASON_TABS: Record<UnreadableReason, string> = {
-  ...REASONS,
-  online_only: "Yalnızca bulutta",
+  online_only: "Yalnızca bulutta duruyor",
 };
 
 // Varsayılan klasörler Türkçe adıyla, ötekiler yoluna göre yazılır.
@@ -110,4 +100,34 @@ export function updateMessage(update: UpdateState): string {
     case "error":
       return `Güncelleme yapılamadı: ${update.message}`;
   }
+}
+
+export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF" };
+
+const sameYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long" });
+const otherYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
+
+// "bugün", "dün", "18 Aralık" veya başka yıldaysa "18 Aralık 2026".
+export function dayLabel(ms: number, now: number = Date.now()): string {
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(ms)) / 86_400_000);
+  if (days === 0) return "bugün";
+  if (days === 1) return "dün";
+  const thisYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return (thisYear ? sameYear : otherYear).format(ms);
+}
+
+// Okunamayan belge için kullanıcının yapabileceği şey.
+export const REASON_HELP: Record<UnreadableReason, string> = {
+  encrypted: "Parolasız bir kopyasını kaydederseniz içi de aranır.",
+  corrupt: "Kendi programında açılıyorsa yeniden kaydetmek çoğu zaman yeter.",
+  no_text: "Yazılar görüntü olarak duruyor, bu yüzden içinde arama yapılamıyor.",
+  io: "Belge başka bir programda açık olabilir. Kapatıp yeniden tarayın.",
+  online_only: "Bilgisayara indirince kendiliğinden okunur.",
+};
+
+// Uzantıdan belge türü; okunamayanlar listesinde tür ayrıca gelmez.
+export function kindOf(name: string): DocKind {
+  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  return extension === "pdf" || extension === "udf" ? extension : "docx";
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addChoice,
+  dayLabel,
   folderLabel,
   folderName,
   moveSelection,
@@ -91,5 +92,15 @@ describe("updateMessage", () => {
     expect(updateMessage({ step: "available", version: "0.2.0" })).toBe("Yeni sürüm hazır: 0.2.0");
     expect(updateMessage({ step: "downloading", percent: 40 })).toContain("(%40)");
     expect(updateMessage({ step: "downloading", percent: null })).not.toContain("%");
+  });
+});
+
+describe("dayLabel", () => {
+  const now = new Date(2027, 0, 2, 10).getTime();
+  const at = (...args: [number, number, number, number]) => dayLabel(new Date(...args).getTime(), now);
+  it("yakın günleri adıyla, ötekileri tarihle yazar", () => {
+    expect(at(2027, 0, 2, 0)).toBe("bugün");
+    expect(at(2027, 0, 1, 23)).toBe("dün");
+    expect(at(2026, 11, 18, 9)).toBe("18 Aralık 2026");
   });
 });
