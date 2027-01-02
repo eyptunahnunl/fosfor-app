@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
+import type { Place, PreviewSnippet } from "./api";
 import {
   addChoice,
+  copiedMessage,
   dayLabel,
   folderLabel,
   folderName,
+  hasParagraph,
   moveSelection,
   percentOf,
   placeLabel,
+  quoteText,
   scanMessage,
   splitHighlights,
   unsupportedMessage,
@@ -58,6 +62,61 @@ describe("placeLabel", () => {
   it("bölümün adını yazar, yer yoksa boş kalır", () => {
     expect(placeLabel({ kind: "section", name: "Ek" })).toBe("Ek");
     expect(placeLabel({ kind: "none" })).toBe("");
+  });
+});
+
+describe("quoteText", () => {
+  const snippet = (over: Partial<PreviewSnippet>): PreviewSnippet => ({
+    text: "…zamanaşımına uğramıştır.",
+    highlights: [],
+    place: { kind: "none" },
+    scanned: false,
+    sentence: "Talep zamanaşımına uğramıştır.",
+    paragraphText: null,
+    ...over,
+  });
+  const sentence = (name: string, place: Place) => quoteText(snippet({ place }), "sentence", name);
+
+  it("ekrandaki kısa metni değil tam cümleyi, kaynağıyla tek satırda yazar", () => {
+    expect(sentence("Cevap dilekçesi.pdf", { kind: "page", number: 2 })).toBe(
+      "“Talep zamanaşımına uğramıştır.” (Cevap dilekçesi.pdf, s. 2)",
+    );
+  });
+  it("paragrafı yazar; paragraf yoksa cümleye döner", () => {
+    const place: Place = { kind: "paragraph", number: 9 };
+    const paragraphText = "Talep zamanaşımına uğramıştır. Reddi gerekir.";
+    expect(quoteText(snippet({ place, paragraphText }), "paragraph", "Zabıt.udf")).toBe(
+      "“Talep zamanaşımına uğramıştır. Reddi gerekir.” (Zabıt.udf)",
+    );
+    expect(quoteText(snippet({ place }), "paragraph", "Zabıt.udf")).toBe(sentence("Zabıt.udf", place));
+  });
+  it("yeri belge türüne göre yazar, paragraf numarasını yazmaz", () => {
+    const source = (name: string, place: Place) => sentence(name, place).split("” ")[1];
+    expect(source("Zabıt.udf", { kind: "paragraph", number: 9 })).toBe("(Zabıt.udf)");
+    expect(source("Sunum.pptx", { kind: "slide", number: 4 })).toBe("(Sunum.pptx, slayt 4)");
+    expect(source("Sunum.pptx", { kind: "slideNotes", number: 4 })).toBe("(Sunum.pptx, slayt 4, notlar)");
+    expect(source("Liste.xlsx", { kind: "row", sheet: "Sayfa1", number: 42 })).toBe("(Liste.xlsx, Sayfa1, satır 42)");
+    expect(source("Liste.csv", { kind: "row", sheet: null, number: 42 })).toBe("(Liste.csv, satır 42)");
+    expect(source("Not.docx", { kind: "section", name: "Ek" })).toBe("(Not.docx, Ek)");
+    expect(source("Not.docx", { kind: "none" })).toBe("(Not.docx)");
+  });
+  it("boşlukları teke indirir, iç tırnaklara dokunmaz", () => {
+    expect(quoteText(snippet({ sentence: " Tanık\n\t“görmedim”  dedi. " }), "sentence", "Zabıt.udf")).toBe(
+      "“Tanık “görmedim” dedi.” (Zabıt.udf)",
+    );
+  });
+  it("taramadan okunan belgede aynı biçimi yazar; uyarı yalnızca onaydadır", () => {
+    const place: Place = { kind: "page", number: 1 };
+    expect(quoteText(snippet({ place, scanned: true }), "sentence", "Tutanak.pdf")).toBe(
+      "“Talep zamanaşımına uğramıştır.” (Tutanak.pdf, s. 1)",
+    );
+    expect(copiedMessage("sentence", true)).toBe("Cümle kopyalandı. Taramadan okundu, aslıyla karşılaştırın");
+    expect(copiedMessage("paragraph", false)).toBe("Paragraf kopyalandı");
+  });
+  it("paragraf düğmesi yalnızca paragraf cümleden farklıysa vardır", () => {
+    expect(hasParagraph(snippet({}))).toBe(false);
+    expect(hasParagraph(snippet({ paragraphText: "Talep zamanaşımına uğramıştır." }))).toBe(false);
+    expect(hasParagraph(snippet({ paragraphText: "Talep zamanaşımına uğramıştır. Reddi gerekir." }))).toBe(true);
   });
 });
 

@@ -7,7 +7,7 @@ import { useIndexVersion } from "./useIndex";
 
 const LIMIT = 200;
 // Yazmayı bırakıp sonuçlara bu kadar bakılan sorgu "son aramalar"a yazılır. Bir sonuçla
-// ilgilenmek (seçmek, açmak, klasörde göstermek) beklemeden yazar.
+// ilgilenmek (seçmek, açmak, kopyalamak, klasörde göstermek) beklemeden yazar.
 const REMEMBER_MS = 3000;
 
 export const rowId = (fileId: number) => `result-${fileId}`;
@@ -134,6 +134,8 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   }
 
   return {
+    active,
+    remember,
     input,
     list,
     query,

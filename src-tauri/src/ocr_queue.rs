@@ -391,12 +391,12 @@ mod tests {
         assert!(
             preview("bilirkisi")
                 .iter()
-                .all(|s| s.place == Place::Page { number: 4 } && s.scanned)
+                .all(|s| s.snippet.place == Place::Page { number: 4 } && s.snippet.scanned)
         );
         assert!(
             preview("metin")
                 .iter()
-                .all(|s| s.place == Place::Page { number: 2 } && !s.scanned)
+                .all(|s| s.snippet.place == Place::Page { number: 2 } && !s.snippet.scanned)
         );
 
         // Okunan belge ne taramada ne OCR'da yeniden okunur.

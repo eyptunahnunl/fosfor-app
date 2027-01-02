@@ -22,7 +22,7 @@ use crate::ocr::Ocr;
 use crate::ocr_queue::{self, OcrStatus};
 use crate::scan::{Progress, scan, scan_changes};
 use crate::scanner::{ScanStatus, Scanner, Work};
-use crate::snippet::Snippet;
+use crate::snippet::PreviewSnippet;
 use crate::watcher::{FolderWatcher, Timing};
 
 /// Kapanışta süren taramanın durması için beklenen en uzun süre.
@@ -373,7 +373,7 @@ pub fn preview(
     state: State<AppState>,
     file_id: i64,
     query: String,
-) -> Result<Vec<Snippet>, String> {
+) -> Result<Vec<PreviewSnippet>, String> {
     state
         .ready()?
         .index()?
