@@ -41,19 +41,19 @@ Yığın: Tauri 2, arka taraf Rust, arayüz React + TypeScript + Vite.
 
 ## Ekip düzeni
 
-Üç oturum birlikte çalışır: mimar, backend agent'ı, frontend agent'ı. Mimar işi dağıtır, PR'ları inceler ve birleştirir.
+Birkaç oturum birlikte çalışır: mimar, iki backend agent'ı, frontend agent'ı ve gerektiğinde tasarımcı. Mimar işi dağıtır, PR'ları inceler ve birleştirir.
 
 | Rol | Sahip olduğu yer |
 | --- | --- |
-| Backend | `src-tauri/` |
+| Backend 1, Backend 2 | `src-tauri/`; ikisi aynı anda aynı dosyada çalışmasın diye işleri mimar ayırır |
 | Frontend | `src/`, `index.html`, `public/`, arayüz bağımlılıkları |
 | Mimar | `docs/`, `.github/`, `AGENTS.md`, sürüm ve yayın işleri |
 
 Agent kuralları:
 
-- Ana klasörde çalışma. Kendi worktree'ni kullan: backend `.claude/worktrees/backend`, frontend `.claude/worktrees/frontend`. Yoksa `git worktree add .claude/worktrees/<rol> -b <dal> origin/main` ile oluştur.
+- Ana klasörde çalışma. Kendi worktree'ni kullan: backend 1 `.claude/worktrees/backend`, backend 2 `.claude/worktrees/backend-2`, frontend `.claude/worktrees/frontend`. Yoksa `git worktree add .claude/worktrees/<rol> -b <dal> origin/main` ile oluştur.
 - Her issue için `origin/main` üzerinden yeni dal aç: `feat/7-docx-okuyucu`. Başlamadan önce `git fetch` yap.
-- Yalnızca sana verilen issue'yu çöz. Başka rolün alanına dokunma; orada değişiklik gerekiyorsa PR açıklamasına yaz.
+- Yalnızca sana verilen issue'yu çöz. Başka rolün alanına dokunma; orada değişiklik gerekiyorsa PR açıklamasına yaz. Mimar bir issue için açıkça izin verdiyse o issue kapsamında başka alanda da çalışabilirsin.
 - Backend ile frontend arasındaki sözleşme `docs/ARCHITECTURE.md` içindeki "Komut sözleşmesi" bölümüdür. Değişmesi gerekiyorsa aynı PR'da o bölümü de güncelle ve açıklamada belirt.
 - Bitince `CONTRIBUTING.md` içindeki denetimleri çalıştır, PR aç, açıklamaya `Closes #N` yaz. `docs/ROADMAP.md` kutusunu aynı PR'da işaretle.
 - PR'ı kendin birleştirme. CI kırmızıysa düzelt. İnceleme yorumu gelirse aynı dala commit at.
