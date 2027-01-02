@@ -1,5 +1,5 @@
 // Arayüzden bağımsız küçük yardımcılar; birim testleri text.test.ts içinde.
-import type { DefaultFolder, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
+import type { DefaultFolder, DocKind, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
 
 export interface Segment {
   text: string;
@@ -110,4 +110,19 @@ export function updateMessage(update: UpdateState): string {
     case "error":
       return `Güncelleme yapılamadı: ${update.message}`;
   }
+}
+
+export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF" };
+
+const sameYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long" });
+const otherYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
+
+// "bugün", "dün", "18 Aralık" veya başka yıldaysa "18 Aralık 2026".
+export function dayLabel(ms: number, now: number = Date.now()): string {
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(ms)) / 86_400_000);
+  if (days === 0) return "bugün";
+  if (days === 1) return "dün";
+  const thisYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return (thisYear ? sameYear : otherYear).format(ms);
 }
