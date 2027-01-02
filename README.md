@@ -5,7 +5,7 @@
 
 [English](#english)
 
-Bilgisayarınızdaki Word (.docx), Excel (.xlsx), PowerPoint (.pptx), metinli PDF ve UDF belgelerinin içinde kelime arayan, ücretsiz ve açık kaynaklı bir program. Windows, macOS ve Linux'ta çalışır.
+Bilgisayarınızdaki Word (.docx), Excel (.xlsx), PowerPoint (.pptx), metinli PDF, UDF, düz metin (.txt) ve CSV belgelerinin içinde kelime arayan, ücretsiz ve açık kaynaklı bir program. Windows, macOS ve Linux'ta çalışır.
 
 ## İndir ve kur
 
@@ -35,6 +35,8 @@ Aramada bilmeniz gerekenler:
 - Birden çok kelime yazarsanız, hepsinin geçtiği belgeler gelir.
 - Bir ifadeyi aynen aramak için tırnak kullanın: `"kira bedeli"`. Tırnak içinde ek almış hâller bulunmaz.
 - Klavyeyle de kullanabilirsiniz: yukarı ve aşağı oklarla seçin, Enter ile açın.
+
+Düz metin ve CSV dosyalarında sonuç, satır numarasıyla gösterilir. Çok büyük dosyanın yalnızca başı aranır: `.txt` için ilk 5 MB, CSV için ilk 10 MB.
 
 Program açıkken eklediğiniz, değiştirdiğiniz veya sildiğiniz belgeler birkaç saniye içinde aramaya yansır; her açılışta da klasörler yeniden denetlenir. Ağ sürücüsü gibi değişikliği bildirmeyen yerlerde bu en çok 15 dakika sürebilir; beklemek istemezseniz **Ayarlar → Yeniden tara**'ya basın. Ayarlar, sağ üstteki simgedir; görünümü (açık veya koyu) de oradan seçebilirsiniz.
 
@@ -90,7 +92,7 @@ Katkı vermek için [CONTRIBUTING.md](CONTRIBUTING.md), teknik plan için [docs/
 
 ## English
 
-Fosfor is a free, open source desktop app that searches inside the Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text-based PDF and UDF (the Turkish judiciary's document format) files on your computer. It runs on Windows, macOS and Linux, and its interface is in Turkish.
+Fosfor is a free, open source desktop app that searches inside the Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text-based PDF, UDF (the Turkish judiciary's document format), plain text and CSV files on your computer. It runs on Windows, macOS and Linux, and its interface is in Turkish.
 
 **Download:** get the [latest release](https://github.com/eyptunahnunl/fosfor-app/releases/latest): `x64-setup.exe` for Windows, `.dmg` for macOS 13 or later, `.AppImage` or `.deb` for Linux. The packages are not yet signed with Microsoft or Apple certificates, so you will see a warning on first launch. On Windows choose "More info", then "Run anyway". On macOS try to open the app once, then choose "Open Anyway" under System Settings → Privacy & Security.
 

@@ -430,7 +430,7 @@ mod tests {
         for _ in 0..50 {
             send(&watcher, WRITTEN, &folder.join("a.docx"));
         }
-        for name in ["not.txt", ".gizli/b.docx", "~$a.docx", "../dis.docx"] {
+        for name in ["not.log", ".gizli/b.docx", "~$a.docx", "../dis.docx"] {
             send(&watcher, WRITTEN, &folder.join(name));
         }
         let access = EventKind::Access(notify::event::AccessKind::Any);

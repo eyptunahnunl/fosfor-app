@@ -9,6 +9,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 - Excel (.xlsx, .xlsm) tablolarında arama: metinler, sayılar, formül sonuçları ve gizli sayfalar; sonuçta sayfa adı ve satır numarası görünür. Tarih hücreleri tarihle aranamaz; çok büyük tablonun ilk 200.000 dolu satırı aranır
 - PowerPoint (.pptx) sunumlarında arama: slaytlar, tablolar, SmartArt, gizli slaytlar ve konuşmacı notları; sonuçta slayt numarası görünür
 - Taranmış PDF belgeleri artık aranabiliyor: program yazıları arka planda, bu bilgisayarda okur; hiçbir belge internete gönderilmez. Okuma siz programı kullanırken yavaş yavaş ilerler, programı kapatıp açınca kaldığı yerden sürer. Eğik, yan veya ters taranmış sayfalar da okunur
+- Düz metin (.txt) ve CSV dosyalarında arama; sonuçta satır numarası görünür. Eski Windows programlarının kaydettiği Türkçe harfler de doğru okunur. Çok büyük dosyanın yalnızca başı aranır (.txt için ilk 5 MB, CSV için ilk 10 MB)
 - Ayarlar'da, klasörlerinizde olup henüz içinde arama yapılamayan dosyaların (.doc, .xls, .msg gibi) türüne göre sayısı gösterilir
 - Başlangıç ekranında son aramalar, son açtığınız belgeler ve kaç belgenin aramaya hazır olduğu görünür; son aramalar yalnızca bu bilgisayarda durur ve tek düğmeyle silinir
 - Program açıkken eklenen, değişen, silinen ve taşınan belgeler birkaç saniye içinde aramaya kendiliğinden yansır; yeniden taramak gerekmez

@@ -31,6 +31,8 @@
   --udf: #7c67a8;
   --pptx: #a8691c;
   --xlsx: #3a7d55;
+  --txt: #6b7075;
+  --csv: #2f7f86;
   --lift: 0 1px 2px rgb(28 62 84 / 0.06), 0 10px 30px rgb(28 62 84 / 0.1);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
@@ -58,6 +60,8 @@
   --udf: #b5a2dc;
   --pptx: #dfb06c;
   --xlsx: #86c9a0;
+  --txt: #a9aeb3;
+  --csv: #7fc3c9;
   --lift: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 30px rgb(0 0 0 / 0.28);
 }
 
@@ -147,6 +151,8 @@ mark { padding: 0.05em 0.15em; margin: 0 -0.15em; border-radius: 4px; background
 .file.udf { fill: var(--udf); }
 .file.pptx { fill: var(--pptx); }
 .file.xlsx { fill: var(--xlsx); }
+.file.txt { fill: var(--txt); }
+.file.csv { fill: var(--csv); }
 .file .fold { fill: var(--sheet); opacity: 0.55; }
 
 .notice { position: fixed; z-index: 2; bottom: 18px; left: 50%; display: flex; align-items: center; gap: 18px; max-width: calc(100% - 48px); padding: 10px 20px; border-radius: 14px; background: var(--sheet); box-shadow: var(--lift); font-size: 14px; translate: -50% 0; animation: in 300ms 500ms var(--ease) backwards; }

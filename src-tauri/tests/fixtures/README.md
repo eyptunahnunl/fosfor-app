@@ -23,6 +23,8 @@ Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen 
 | `zor-duzen.pdf` | Satır sonunda tireyle bölünmüş kelime, boş 2. sayfa, sol alt köşesi (0, 0) olmayan sayfalar | Metinli 2 sayfa: 1 ve 3 |
 | `taranmis.pdf` | Tek sayfa, yalnızca görüntü; görüntüde "TARAMA" yazar | Okunamaz: `no_text` |
 | `parolali.pdf` | Açılış parolası `fosfor-test` (128 bit RC4) | Parolasız açılamaz: `encrypted` |
+| `notlar.txt` | Windows-1254, CRLF; iki satıra bölünmüş cümle | 3 parça |
+| `giderler.csv` | Windows-1254, noktalı virgül, ondalık virgül, tırnaklı alan | 3 satır |
 | `dilekce.udf` | Zip içinde `content.xml` | 3 paragraf |
 
 Nedenler `docs/ARCHITECTURE.md` içindeki `UnreadableFile.reason` değerleridir.
@@ -109,6 +111,18 @@ PDF kütüphanesi satır sonunu `\r\n` verebilir; testte satır satır karşıla
 ### `parolali.pdf`
 
 Parolayla açılırsa: `Bu metin parola olmadan okunamaz.`
+
+### `notlar.txt`
+
+- Satır 1: `GÖRÜŞME NOTLARI`
+- Satır 3: `Karşı taraf uzlaşmaya yakın; bilirkişi raporu dosyaya girince yeniden görüşülecek.` (3. ve 4. satır)
+- Satır 5: `Işık Hanım'a ulaşılacak.`
+
+### `giderler.csv`
+
+- Satır 1: `Kalem | Tutar | Açıklama`
+- Satır 2: `Kira | 1.500,00 | Kira sözleşmesi uyarınca`
+- Satır 3: `Kırtasiye | 320,50 | Şubat; iki klasör`
 
 ### `dilekce.udf`
 

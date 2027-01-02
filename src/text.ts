@@ -124,7 +124,7 @@ export function updateMessage(update: UpdateState): string {
   }
 }
 
-export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF", pptx: "PowerPoint", xlsx: "Excel" };
+export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF", pptx: "PowerPoint", xlsx: "Excel", txt: "Metin", csv: "CSV" };
 
 const sameYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long" });
 const otherYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
