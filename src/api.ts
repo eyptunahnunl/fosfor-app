@@ -106,7 +106,7 @@ interface Commands {
   scan_start(): Promise<void>;
   scan_status(): Promise<ScanStatus>;
   list_unreadable(): Promise<UnreadableFile[]>;
-  // Aşağıdakiler Rust tarafında henüz yok (issue #68); bkz. homeData.ts.
+  // Başlangıç ekranı; hataları homeData.ts yutar.
   recent_searches(): Promise<RecentSearch[]>;
   add_recent_search(args: RecentSearch): Promise<void>;
   clear_recent_searches(): Promise<void>;

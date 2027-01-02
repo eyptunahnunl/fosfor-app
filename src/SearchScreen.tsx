@@ -20,7 +20,7 @@ interface Props {
 function SearchScreen({ active, scan, updater, onSettings, onUnreadable }: Props) {
   const search = useSearch(active, scan);
   const { state, hits, selected, query, home } = search;
-  const homeData = useHome(active && home, scan);
+  const homeData = useHome(active && home, scan, search.opened);
   const scanning = scan?.state === "scanning";
 
   // Ekran gizlenince kaydırma konumu sıfırlanır; dönünce seçili belge yeniden görünür yapılır.

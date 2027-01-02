@@ -1,5 +1,5 @@
-// Başlangıç görünümünün komutları. Bunlar Rust tarafında henüz olmayabilir; hata veren
-// komutun bölümü sessizce gizli kalır, ekrana veya konsola bir şey yazılmaz.
+// Başlangıç görünümünün komutları. Hata veren komutun bölümü sessizce gizli kalır,
+// ekrana veya konsola bir şey yazılmaz (sorgu metni günlüğe düşmesin).
 import {
   addRecentSearch,
   clearRecentSearches,

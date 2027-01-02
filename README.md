@@ -51,6 +51,7 @@ Yalnızca bulutta duran OneDrive veya iCloud dosyaları da böyledir. Fosfor bun
 - Belge içeriği, dosya adı ve yolu bilgisayarınızdan çıkmaz. Kullanım bilgisi toplanmaz.
 - İnternete yalnızca güncelleme için bağlanılır. Program açılırken yeni sürüm olup olmadığına bakar.
 - Belgeleriniz yalnızca okunur. Değiştirilmez, taşınmaz, silinmez.
+- Son aramalarınız ve son açtığınız belgeler başlangıç ekranında görünür. Bunlar da yalnızca arama dizininde durur; aramaları **Son aramaları sil** ile silebilirsiniz.
 - Hızlı arayabilmek için Fosfor bir **arama dizini** tutar. Bu dizin **belgelerinizin metnini içerir**. Bilgisayarınızda, programın veri klasöründe durur:
   - Windows: `%LOCALAPPDATA%\com.tunadev.fosfor`
   - macOS: `~/Library/Application Support/com.tunadev.fosfor`
