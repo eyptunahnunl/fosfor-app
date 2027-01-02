@@ -5,6 +5,7 @@ mod office;
 mod pdf;
 mod pptx;
 mod udf;
+mod xlsx;
 
 use std::io;
 use std::path::Path;
@@ -64,7 +65,13 @@ pub enum ExtractError {
 /// Bu `From` sayesinde `?`, `io::Error` değerini kendiliğinden `ExtractError`a çevirir.
 impl From<io::Error> for ExtractError {
     fn from(error: io::Error) -> Self {
-        match error.kind() {
+        error.kind().into()
+    }
+}
+
+impl From<io::ErrorKind> for ExtractError {
+    fn from(kind: io::ErrorKind) -> Self {
+        match kind {
             // Dosyaya erişildi ama içeriği beklenen biçimde değil.
             io::ErrorKind::InvalidData
             | io::ErrorKind::InvalidInput
@@ -94,6 +101,7 @@ pub fn extractor_for(path: &Path) -> Option<&'static dyn Extractor> {
         "udf" => Some(&udf::UdfExtractor),
         "pdf" => Some(&pdf::PdfExtractor),
         "pptx" => Some(&pptx::PptxExtractor),
+        "xlsx" | "xlsm" => Some(&xlsx::XlsxExtractor),
         _ => None,
     }
 }
@@ -109,6 +117,8 @@ mod tests {
         assert!(extractor_for(Path::new("a.udf")).is_some());
         assert!(extractor_for(Path::new("a.pdf")).is_some());
         assert!(extractor_for(Path::new("a.pptx")).is_some());
+        assert!(extractor_for(Path::new("a.xlsx")).is_some());
+        assert!(extractor_for(Path::new("a.xlsm")).is_some());
         assert!(extractor_for(Path::new("a.txt")).is_none());
         assert!(extractor_for(Path::new("docx")).is_none());
     }

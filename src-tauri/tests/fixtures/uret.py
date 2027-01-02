@@ -220,6 +220,85 @@ def pptx(slaytlar):
     return zip_yap(dosyalar)
 
 
+# --- .xlsx ---
+
+
+def xlsx():
+    """İki sayfa. Sekme sırası dosya adlarından farklı, ikinci sayfa gizli."""
+    tur = f"{OOXML}/officeDocument/2006/relationships"
+    icerik = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    ana = f'xmlns="{OOXML}/spreadsheetml/2006/main"'
+    # Hücreler metin yerine bu listedeki sırayı yazar. "Sözleşmesi" iki biçimli parçadır.
+    metinler = (
+        "<si><t>Borçlu</t></si><si><t>Tutar</t></si><si><t>Açıklama</t></si>"
+        "<si><t>Örnek Ticaret</t></si>"
+        '<si><r><t>Kira Sözleş</t></r><r><rPr><b/></rPr><t>mesi</t></r></si>'
+    )
+
+    def sayfa(satirlar):
+        return f"{XML}<worksheet {ana}><sheetData>{satirlar}</sheetData></worksheet>"
+
+    return zip_yap(
+        [
+            (
+                "[Content_Types].xml",
+                f'{XML}<Types xmlns="{OOXML}/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                f'<Override PartName="/xl/workbook.xml" ContentType="{icerik}.sheet.main+xml"/>'
+                f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{icerik}.worksheet+xml"/>'
+                f'<Override PartName="/xl/worksheets/sheet2.xml" ContentType="{icerik}.worksheet+xml"/>'
+                f'<Override PartName="/xl/sharedStrings.xml" ContentType="{icerik}.sharedStrings+xml"/>'
+                "</Types>",
+            ),
+            (
+                "_rels/.rels",
+                f'{XML}<Relationships xmlns="{OOXML}/package/2006/relationships">'
+                f'<Relationship Id="rId1" Type="{tur}/officeDocument" Target="xl/workbook.xml"/>'
+                "</Relationships>",
+            ),
+            (
+                "xl/workbook.xml",
+                f'{XML}<workbook {ana} xmlns:r="{tur}"><sheets>'
+                '<sheet name="Ödemeler" sheetId="2" r:id="rId2"/>'
+                '<sheet name="Arşiv &amp; Eski" sheetId="1" state="hidden" r:id="rId1"/>'
+                "</sheets></workbook>",
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                f'{XML}<Relationships xmlns="{OOXML}/package/2006/relationships">'
+                f'<Relationship Id="rId1" Type="{tur}/worksheet" Target="worksheets/sheet1.xml"/>'
+                f'<Relationship Id="rId2" Type="{tur}/worksheet" Target="worksheets/sheet2.xml"/>'
+                f'<Relationship Id="rId3" Type="{tur}/sharedStrings" Target="sharedStrings.xml"/>'
+                "</Relationships>",
+            ),
+            (
+                "xl/sharedStrings.xml",
+                f'{XML}<sst {ana} count="5" uniqueCount="5">{metinler}</sst>',
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                sayfa(
+                    '<row r="1"><c r="A1" t="inlineStr"><is><t>Esas no</t></is></c>'
+                    '<c r="B1"><v>2026114</v></c></row>'
+                ),
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                sayfa(
+                    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>'
+                    '<c r="C1" t="s"><v>2</v></c></row>'
+                    '<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2"><v>1500.5</v></c>'
+                    '<c r="C2" t="s"><v>4</v></c><c r="D2" t="b"><v>1</v></c></row>'
+                    '<row r="3"><c r="A3" t="e"><v>#N/A</v></c></row>'
+                    '<row r="42"><c r="A42" t="inlineStr"><is><t>Toplam</t></is></c>'
+                    '<c r="B42"><f>2.3*2</f><v>4.5999999999999996</v></c>'
+                    '<c r="C42" t="str"><f>"gecikmiş "&amp;"alacak"</f><v>gecikmiş alacak</v></c></row>'
+                ),
+            ),
+        ]
+    )
+
+
 # --- PDF ---
 
 # Standart PDF yazı tipinde bu harflerin kodu yok; 128'den başlayan kodlara atanır.
@@ -469,6 +548,8 @@ def main():
         "bozuk.docx": sozlesme[: len(sozlesme) // 2],
         "sunum.pptx": sunum,
         "bozuk.pptx": sunum[: len(sunum) // 2],
+        "odemeler.xlsx": xlsx(),
+        "bozuk.xlsx": xlsx()[:1000],
         "iki-sayfa.pdf": metinli_pdf(
             [
                 ["ÖRNEK BİLİRKİŞİ RAPORU", "Birinci sayfada kiracının borcu incelenmiştir."],

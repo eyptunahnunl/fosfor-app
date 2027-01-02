@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
-use super::office::{MAX_XML_BYTES, Package, for_each_tag, paragraphs};
+use super::office::{MAX_XML_BYTES, Package, Xml, paragraphs, relation_id, walk};
 use super::{ExtractError, Extractor, Page, Place};
 
 const VERSION: u32 = 1;
@@ -59,11 +59,12 @@ fn read_slides(mut package: Package<impl Read + Seek>) -> Result<Vec<Page>, Extr
 
         let mut notes = Vec::new();
         for relation in package.relations(part)? {
-            // Adresin başı, dosyanın hangi standartla kaydedildiğine göre değişir.
-            let (root, place, target) = match relation.kind.rsplit('/').next() {
-                Some("diagramData") => ("dataModel", Place::Slide { number }, &mut pages),
-                Some("notesSlide") => ("notes", Place::SlideNotes { number }, &mut notes),
-                _ => continue,
+            let (root, place, target) = if relation.is("diagramData") {
+                ("dataModel", Place::Slide { number }, &mut pages)
+            } else if relation.is("notesSlide") {
+                ("notes", Place::SlideNotes { number }, &mut notes)
+            } else {
+                continue;
             };
             // Bağı kalmış ama kendisi silinmiş ek, slaydı okunamaz yapmaz.
             if let Some(xml) = package.read(&relation.target)? {
@@ -88,17 +89,12 @@ fn add(pages: &mut Vec<Page>, xml: &str, root: &str, place: Place) -> Result<(),
 /// Slaytların bağ kimlikleri, sunumdaki sırayla: `<p:sldId id="256" r:id="rId2"/>`.
 fn slide_ids(xml: &str) -> Result<Vec<String>, ExtractError> {
     let mut ids = Vec::new();
-    for_each_tag(xml, |tag| {
-        if tag.local_name().into_inner() != "sldId" {
-            return Ok(());
-        }
-        // Aranan, önekli olan `id`dir. Yalnızca öneksiz `id` taşıyan `sldId`ler slaytların
-        // bölümlere ayrıldığı ikinci listededir; onlar atlanır.
-        for attribute in tag.attributes() {
-            let attribute = attribute.map_err(|_| ExtractError::Corrupt)?;
-            if attribute.key.prefix().is_some() && attribute.key.local_name().into_inner() == "id" {
-                ids.push(attribute.value.to_string());
-            }
+    walk(xml.as_bytes(), "presentation", |item| {
+        // Slaytların bölümlere ayrıldığı ikinci listedeki `sldId`lerin bağ kimliği yoktur.
+        if let Xml::Start("sldId", tag) = item
+            && let Some(id) = relation_id(tag)?
+        {
+            ids.push(id);
         }
         Ok(())
     })?;

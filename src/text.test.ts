@@ -4,6 +4,7 @@ import {
   dayLabel,
   folderLabel,
   folderName,
+  kindOf,
   moveSelection,
   percentOf,
   placeLabel,
@@ -115,6 +116,14 @@ describe("dayLabel", () => {
   });
 });
 
+describe("kindOf", () => {
+  it("türü uzantıdan bulur", () => {
+    expect(["a.PDF", "a.udf", "a.pptx", "a.xlsx", "a.xlsm", "a.docx"].map(kindOf)).toEqual(
+      ["pdf", "udf", "pptx", "xlsx", "xlsx", "docx"],
+    );
+  });
+});
+
 describe("unsupportedMessage", () => {
   it("türleri ve sayıları tek cümlede sayar", () => {
     expect(unsupportedMessage([{ extension: "doc", count: 1 }])).toBe(
@@ -122,11 +131,11 @@ describe("unsupportedMessage", () => {
     );
     const counts = [
       { extension: "doc", count: 1340 },
-      { extension: "xlsx", count: 120 },
+      { extension: "xls", count: 120 },
       { extension: "msg", count: 45 },
     ];
     expect(unsupportedMessage(counts)).toBe(
-      "Bu klasörlerde 1.340 .doc, 120 .xlsx ve 45 .msg dosyası var; bunlar henüz aranmıyor.",
+      "Bu klasörlerde 1.340 .doc, 120 .xls ve 45 .msg dosyası var; bunlar henüz aranmıyor.",
     );
   });
 });

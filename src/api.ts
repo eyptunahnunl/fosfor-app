@@ -9,7 +9,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { percentOf } from "./text";
 
-export type DocKind = "docx" | "pdf" | "udf" | "pptx";
+export type DocKind = "docx" | "pdf" | "udf" | "pptx" | "xlsx";
 
 // start ve end, text içinde UTF-16 birimi cinsindendir.
 export interface Highlight {
@@ -133,7 +133,7 @@ interface FakeDoc {
   path: string;
   kind: DocKind;
   modifiedMs: number;
-  parts: [number, string][]; // [sayfa, paragraf veya slayt numarası, cümle]
+  parts: [number, string][]; // [sayfa, paragraf, slayt veya satır numarası, cümle]
 }
 
 const day = (month: number, date: number) => Date.UTC(2026, month - 1, date, 9);
@@ -286,6 +286,16 @@ const FAKE_DOCS: FakeDoc[] = [
     ],
   },
   {
+    fileId: 31,
+    path: "/home/ornek/Belgeler/Tablolar/Tazminat ödemeleri.xlsx",
+    kind: "xlsx",
+    modifiedMs: day(10, 22),
+    parts: [
+      [1, "Dosya no | Alacaklı | Kıdem tazminatı | Ödeme"],
+      [42, "2026114 | Örnek Çalışan | 185000.5 | Tazminat ödendi"],
+    ],
+  },
+  {
     fileId: 30,
     path: "/home/ornek/Belgeler/Sunumlar/İş hukuku eğitimi.pptx",
     kind: "pptx",
@@ -326,14 +336,18 @@ function findHighlights(text: string, words: string[]): Highlight[] {
   return found;
 }
 
-const FAKE_PLACES = { docx: "paragraph", pdf: "page", udf: "paragraph", pptx: "slide" } as const;
+function fakePlace(kind: DocKind, number: number): Place {
+  if (kind === "xlsx") return { kind: "row", sheet: "Ödemeler", number };
+  const kinds = { docx: "paragraph", pdf: "page", udf: "paragraph", pptx: "slide" } as const;
+  return { kind: kinds[kind], number };
+}
 
 function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
   return doc.parts
     .map(([number, text]): Snippet => ({
       text,
       highlights: findHighlights(text, words),
-      place: { kind: FAKE_PLACES[doc.kind], number },
+      place: fakePlace(doc.kind, number),
     }))
     .filter((s) => s.highlights.length > 0);
 }
@@ -490,7 +504,7 @@ const fakeCommands: Commands = {
       ? []
       : [
           { extension: "doc", count: 340 },
-          { extension: "xlsx", count: 120 },
+          { extension: "xls", count: 120 },
           { extension: "msg", count: 45 },
           { extension: "jpg", count: 12 },
         ];
