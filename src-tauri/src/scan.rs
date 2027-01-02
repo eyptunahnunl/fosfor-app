@@ -24,6 +24,14 @@ const REPORT_EVERY: Duration = Duration::from_millis(200);
 /// çok derin bir ağaç, programın açabileceği dosya hakkını bitirirdi.
 const MAX_OPEN_FOLDERS: usize = 10;
 
+/// Henüz okuyamadığımız, ama Ayarlar'da sayısı gösterilen belge uzantıları. Hangi biçimin
+/// önce destekleneceğine bakmak içindir. Okuyucusu olan dosya hiç sayılmaz; yine de bir
+/// biçim desteklenince buradan silin.
+const UNSUPPORTED: &[&str] = &[
+    "doc", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg",
+    "eyp", "tif", "tiff", "png", "jpg", "jpeg",
+];
+
 /// İzlemenin bildirdiği yollar. Değer `true` ise yol bir klasör olduğunda içi de taranır
 /// (yeni veya taşınmış klasör); `false` ise yalnızca yolun kendisi değişmiştir.
 pub type Changes = BTreeMap<PathBuf, bool>;
@@ -93,6 +101,8 @@ struct Walk<'a> {
     files: Vec<Found<'a>>,
     /// Okunamayan klasör ve dosyalar: altlarında ne olduğu bilinmiyor.
     inaccessible: Vec<PathBuf>,
+    /// Okunmayan belgelerin (klasör, uzantı) başına sayısı. Adları ve yolları tutulmaz.
+    unsupported: HashMap<(i64, &'static str), u64>,
 }
 
 /// `scan` ile aynı; okuyucu seçimi parametredir, testler sahte okuyucu verebilsin diye.
@@ -117,6 +127,8 @@ fn scan_with<'a>(
             cancelled: true,
         });
     }
+
+    save_unsupported(folders, index, &walk)?;
 
     let known = known_files(folders, index)?;
     remove_missing(index, &known, &walk, |_| true)?;
@@ -159,6 +171,35 @@ fn known_files(
         }
     }
     Ok(known)
+}
+
+/// Okunmayan belge sayılarını yazar. Yalnızca tam gezintiden sonra çağrılır: klasör
+/// izlemenin tek tek yollara bakan işleri sayımı değiştirmez.
+fn save_unsupported(folders: &[Folder], index: &mut Index, walk: &Walk) -> Result<(), IndexError> {
+    for folder in folders {
+        // Klasörün kendisine erişilemiyorsa (çıkarılmış disk) eski sayım da kayıtlar gibi kalır.
+        let root = Path::new(&folder.path);
+        if walk.inaccessible.iter().any(|path| path == root) {
+            continue;
+        }
+        let counts: Vec<(&str, u64)> = walk
+            .unsupported
+            .iter()
+            .filter(|((folder_id, _), _)| *folder_id == folder.id)
+            .map(|((_, extension), count)| (*extension, *count))
+            .collect();
+        index.set_unsupported(folder.id, &counts)?;
+    }
+    Ok(())
+}
+
+/// Uzantı sayılanlardan biriyse listedeki yazılışı.
+fn unsupported_extension(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    UNSUPPORTED
+        .iter()
+        .copied()
+        .find(|known| known.eq_ignore_ascii_case(extension))
 }
 
 /// `scan_changes` ile aynı; okuyucu seçimi parametredir.
@@ -323,6 +364,11 @@ fn walk_tree<'a>(
             continue;
         }
         let Some(extractor) = find_extractor(entry.path()) else {
+            if let Some(extension) = unsupported_extension(entry.path())
+                && seen.insert(entry.path().to_string_lossy().into_owned())
+            {
+                *walk.unsupported.entry((folder.id, extension)).or_default() += 1;
+            }
             continue;
         };
         let (Some(path), Some(kind)) = (entry.path().to_str(), doc_kind(entry.path())) else {
@@ -965,6 +1011,61 @@ mod tests {
             fake.scan_changes(&mut index, &changes),
             ["a.docx", "y.docx", "z.docx", "c.docx"]
         );
+    }
+
+    #[test]
+    fn unsupported_files_are_counted_by_extension() {
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        for name in [
+            "a.doc",
+            "b.DOC",
+            "alt/c.xlsx",
+            "d.docx",
+            "e.exe",
+            "uzantisiz",
+            // Taramanın atladıkları sayılmaz.
+            "~$f.doc",
+            ".g.doc",
+            ".gizli/h.doc",
+        ] {
+            write(dir.path(), name, "x");
+        }
+        write(other.path(), "i.doc", "x");
+        let mut index = index_of(&[dir.path(), other.path()]);
+        let fake = Fake::default();
+        let counts = |index: &Index| -> Vec<(String, u64)> {
+            let all = index.unsupported_summary().unwrap();
+            all.into_iter().map(|c| (c.extension, c.count)).collect()
+        };
+        let expect = |list: &[(&str, u64)]| -> Vec<(String, u64)> {
+            list.iter().map(|(e, c)| (e.to_string(), *c)).collect()
+        };
+        let run = |index: &mut Index| {
+            let folders = index.list_folders().unwrap();
+            let never = AtomicBool::new(false);
+            scan_with(
+                &folders,
+                index,
+                &never,
+                |_| {},
+                |path| doc_kind(path).map(|_| &fake as &dyn Extractor),
+            )
+            .unwrap();
+        };
+
+        run(&mut index);
+        assert_eq!(counts(&index), expect(&[("doc", 3), ("xlsx", 1)]));
+
+        // Yeniden sayılır, üst üste eklenmez. Erişilemeyen klasörün sayımı kalır.
+        std::fs::remove_file(dir.path().join("a.doc")).unwrap();
+        drop(other);
+        run(&mut index);
+        assert_eq!(counts(&index), expect(&[("doc", 2), ("xlsx", 1)]));
+
+        let first = index.list_folders().unwrap()[0].id;
+        index.remove_folder(first).unwrap();
+        assert_eq!(counts(&index), expect(&[("doc", 1)]));
     }
 
     #[test]

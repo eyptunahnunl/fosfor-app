@@ -1,5 +1,5 @@
 import type { ScanStatus } from "./api";
-import { folderName, scanMessage, updateMessage } from "./text";
+import { folderName, scanMessage, unsupportedMessage, updateMessage } from "./text";
 import { useFolders } from "./useFolders";
 import type { Updater } from "./useUpdater";
 import Page from "./Page";
@@ -14,7 +14,7 @@ interface Props {
 }
 
 function SettingsScreen({ scan, updater: { update, check, install }, onBack, onUnreadable }: Props) {
-  const { folders, known, version, error, rescan, remove, add } = useFolders(scan);
+  const { folders, known, version, unsupported, error, rescan, remove, add } = useFolders(scan);
   const scanning = scan?.state === "scanning";
 
   return (
@@ -58,6 +58,15 @@ function SettingsScreen({ scan, updater: { update, check, install }, onBack, onU
           </p>
         )}
       </section>
+
+      {unsupported.length > 0 && (
+        <section aria-labelledby="s-unsupported">
+          <h2 id="s-unsupported">Henüz aranmayan dosyalar</h2>
+          <div className="sheet line">
+            <p className="grow">{unsupportedMessage(unsupported)}</p>
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="s-theme">
         <h2 id="s-theme">Görünüm</h2>

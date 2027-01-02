@@ -51,7 +51,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 ## Dizin ve tarama
 
 - Şema sürümü `user_version` ile tutulur. Değişiklik, `index.rs` içindeki göç listesinin sonuna yeni adım olarak eklenir; yayımlanmış adım değiştirilmez. Dizin daha yeni bir sürümle yazılmışsa dokunulmaz, hata verilir.
-- Tablolar: `folders`, `files`, `pages` (özgün metin ve yeri; `position` belge sırası, `kind`, `number` ve `name` gösterilen yerdir); `pages_fts` ve `names_fts` (sadeleştirilmiş metin ve dosya adının kelime dizini); `recent_searches`, `recent_files`, `last_scan` (başlangıç ekranı). FTS satırlarını silme tetikleyicileri temizler.
+- Tablolar: `folders`, `files`, `pages` (özgün metin ve yeri; `position` belge sırası, `kind`, `number` ve `name` gösterilen yerdir); `pages_fts` ve `names_fts` (sadeleştirilmiş metin ve dosya adının kelime dizini); `recent_searches`, `recent_files`, `last_scan` (başlangıç ekranı); `unsupported` (okunmayan belgelerin klasör ve uzantı başına sayısı). FTS satırlarını silme tetikleyicileri temizler.
 - Okunan dosya `reading` tablosunda işaretlenir, okuma bitince işaret silinir. Tarama başlarken işareti kalmış dosya, program onu okurken çökmüş demektir: `corrupt` olur ve değişmedikçe yeniden okunmaz. Normal kapanış işareti siler.
 - Yeniden okunan dosyanın kimliği (`fileId`) değişmez. Okunamayan dosya da `files` içinde durur ve adıyla bulunur.
 - Açılışta boyut ve değiştirilme tarihi karşılaştırılır; yalnızca yeni ve değişen dosyalar okunur.
@@ -59,6 +59,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 - Yalnızca bulutta duran dosya (Windows'ta `OFFLINE` veya `RECALL_ON_DATA_ACCESS` özniteliği, macOS'ta `SF_DATALESS` bayrağı) açılmaz, `online_only` diye kaydedilir; indirilince sonraki taramada okunur. Daha önce okunmuş ve değişmemiş dosyanın metni dizinde kalır.
 - Dizin uygulamanın yerel veri klasöründe durur. Klasör macOS ve Linux'ta yalnızca kullanıcının kendisine açıktır (`0700`). Silinen metnin üstüne yazılır (`secure_delete`).
 - Son aramalar (en çok 8) ve son açılan belgeler (en çok 8) yalnızca bu dizinde durur; günlüğe ve hata metnine yazılmaz. Aynı arama sadeleştirilmiş hâliyle bir kez tutulur; aranacak kelimesi olmayan veya 200 karakterden uzun sorgu yazılmaz. `clear_recent_searches` WAL dosyasını da boşaltır. Dizinden düşen belge son açılanlardan da düşer.
+- Okunmayan belge türleri (`scan.rs` içindeki `UNSUPPORTED` listesi: `.doc`, `.xlsx`, `.msg`, resimler gibi) yalnızca uzantı ve adet olarak sayılır; dosya adı ve yolu saklanmaz. Taramanın atladıkları sayılmaz. Sayım tam taramada (görünür veya 15 dakikalık yedek) klasör başına yeniden hesaplanır; klasör izlemenin tek tek yol işleri onu değiştirmez. Erişilemeyen klasörün sayımı kalır, kaldırılan klasörünki silinir.
 - Okuyucuların sınırı: açılmış XML en çok 100 MiB, PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
 
 ### Klasör izleme
@@ -168,6 +169,11 @@ interface IndexSummary {
   unreadable: number;
   lastScanMs: number | null;
 }
+
+interface UnsupportedCount {
+  extension: string; // noktasız, küçük harf: "doc"
+  count: number;
+}
 ```
 
 | Komut | Parametre | Dönüş |
@@ -186,6 +192,7 @@ interface IndexSummary {
 | `clear_recent_searches` | | `void` |
 | `recent_files` | | `RecentFile[]` (en son açılan başta) |
 | `index_summary` | | `IndexSummary` |
+| `unsupported_summary` | | `UnsupportedCount[]` (çoktan aza) |
 
 `kind` doluysa yalnızca o türde aranır; süzme `limit` uygulanmadan önce yapılır. `hits` en iyi eşleşme başta olacak şekilde sıralı gelir; arayüz sırayı değiştirmez. Boş sorgu arayüzden gönderilmez.
 

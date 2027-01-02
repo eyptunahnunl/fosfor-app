@@ -28,7 +28,7 @@ const LONGEST_RECENT_QUERY: usize = 200;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 
 /// - `files.unreadable_reason` boşsa (NULL) dosya dizinlenmiştir, doluysa okunamamıştır.
 /// - `*_fts` tabloları aramayı yapar. `content=''` metnin kopyasını saklamaz, yalnızca
@@ -127,6 +127,16 @@ ALTER TABLE pages RENAME COLUMN number TO position;
 ALTER TABLE pages ADD COLUMN number INTEGER;
 ALTER TABLE pages ADD COLUMN name TEXT;
 UPDATE pages SET number = position;
+";
+
+/// Okunmayan belgelerin sayısı. Bilerek yalnızca uzantı ve adet: dosya adı ve yolu yok.
+const SCHEMA_V5: &str = "
+CREATE TABLE unsupported (
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    extension TEXT NOT NULL,
+    count     INTEGER NOT NULL,
+    PRIMARY KEY (folder_id, extension)
+);
 ";
 
 #[derive(Debug)]
@@ -966,6 +976,51 @@ impl Index {
     }
 }
 
+/// Alanlar docs/ARCHITECTURE.md içindeki `UnsupportedCount` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnsupportedCount {
+    /// Noktasız ve küçük harfle: `doc`.
+    pub extension: String,
+    pub count: u64,
+}
+
+impl Index {
+    /// Klasörün sayımını verilenle değiştirir.
+    pub fn set_unsupported(
+        &mut self,
+        folder_id: i64,
+        counts: &[(&str, u64)],
+    ) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM unsupported WHERE folder_id = ?1", [folder_id])?;
+        for (extension, count) in counts {
+            tx.execute(
+                "INSERT INTO unsupported (folder_id, extension, count) VALUES (?1, ?2, ?3)",
+                params![folder_id, extension, count],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Bütün klasörlerin toplamı, en çok olan başta.
+    pub fn unsupported_summary(&self) -> Result<Vec<UnsupportedCount>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT extension, sum(count) FROM unsupported
+             GROUP BY extension ORDER BY sum(count) DESC, extension",
+        )?;
+        let counts = statement
+            .query_map([], |row| {
+                Ok(UnsupportedCount {
+                    extension: row.get(0)?,
+                    count: row.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(counts)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,6 +1166,50 @@ mod tests {
         assert_eq!(index.recent_files().unwrap()[0].name, "a.docx");
         assert_eq!(index.recent_searches().unwrap()[0].query, "kira");
         assert_eq!(index.summary().unwrap().last_scan_ms, Some(9));
+    }
+
+    // Son aramaların eklendiği dizin: şema 3.
+    #[test]
+    fn version_3_database_is_migrated_with_its_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 3;
+             INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO recent_searches (key, query, total) VALUES ('kira', 'kira', 1);",
+        )
+        .unwrap();
+
+        let mut index = Index::prepare(conn).unwrap();
+
+        assert_eq!(user_version(&index.conn), MIGRATIONS.len());
+        assert_eq!(index.recent_searches().unwrap().len(), 1);
+        index.set_unsupported(1, &[("doc", 2)]).unwrap();
+        assert_eq!(index.unsupported_summary().unwrap()[0].count, 2);
+    }
+
+    // Eşleşme konumunun genelleştirildiği dizin: şema 4.
+    #[test]
+    fn version_4_database_is_migrated_with_its_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 4;
+             INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO recent_searches (key, query, total) VALUES ('kira', 'kira', 1);",
+        )
+        .unwrap();
+
+        let mut index = Index::prepare(conn).unwrap();
+
+        assert_eq!(user_version(&index.conn), MIGRATIONS.len());
+        assert_eq!(index.recent_searches().unwrap().len(), 1);
+        index.set_unsupported(1, &[("doc", 2)]).unwrap();
+        assert_eq!(index.unsupported_summary().unwrap()[0].count, 2);
     }
 
     fn queries(index: &Index) -> Vec<String> {

@@ -16,6 +16,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::index::{
     DocKind, Folder, Index, IndexSummary, RecentFile, RecentSearch, SearchResult, UnreadableFile,
+    UnsupportedCount,
 };
 use crate::scan::{scan, scan_changes};
 use crate::scanner::{ScanStatus, Scanner, Work};
@@ -420,6 +421,11 @@ pub fn recent_files(state: State<AppState>) -> Result<Vec<RecentFile>, String> {
 #[tauri::command(async)]
 pub fn index_summary(state: State<AppState>) -> Result<IndexSummary, String> {
     state.ready()?.index()?.summary().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn unsupported_summary(state: State<AppState>) -> Result<Vec<UnsupportedCount>, String> {
+    state.ready()?.index()?.unsupported_summary().map_err(text)
 }
 
 #[cfg(test)]

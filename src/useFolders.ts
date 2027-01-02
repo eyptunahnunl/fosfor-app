@@ -10,6 +10,8 @@ import {
   removeFolder,
   ScanStatus,
   scanStart,
+  UnsupportedCount,
+  unsupportedSummary,
 } from "./api";
 import { useIndexVersion } from "./useIndex";
 
@@ -18,13 +20,15 @@ export function useFolders(scan: ScanStatus | null) {
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [known, setKnown] = useState<DefaultFolder[]>([]);
   const [version, setVersion] = useState("");
+  const [unsupported, setUnsupported] = useState<UnsupportedCount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const indexVersion = useIndexVersion();
 
-  const load = useCallback(
-    () => listFolders().then(setFolders, (reason) => setError(String(reason))),
-    [],
-  );
+  const load = useCallback(() => {
+    // Sayım yalnızca bilgi verir; alınamazsa bölümü gösterilmez.
+    unsupportedSummary().then(setUnsupported, () => {});
+    return listFolders().then(setFolders, (reason) => setError(String(reason)));
+  }, []);
 
   // Tarama bitince ve dizin değişince dosya sayıları yenilenir.
   useEffect(() => {
@@ -50,6 +54,7 @@ export function useFolders(scan: ScanStatus | null) {
     folders,
     known,
     version,
+    unsupported,
     error,
     rescan: () => run(scanStart),
     remove: (id: number) => run(() => removeFolder(id)),
