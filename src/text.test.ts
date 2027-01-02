@@ -9,6 +9,7 @@ import {
   placeLabel,
   scanMessage,
   splitHighlights,
+  unsupportedMessage,
   updateMessage,
 } from "./text";
 
@@ -110,5 +111,21 @@ describe("dayLabel", () => {
     expect(at(2027, 0, 2, 0)).toBe("bugün");
     expect(at(2027, 0, 1, 23)).toBe("dün");
     expect(at(2026, 11, 18, 9)).toBe("18 Aralık 2026");
+  });
+});
+
+describe("unsupportedMessage", () => {
+  it("türleri ve sayıları tek cümlede sayar", () => {
+    expect(unsupportedMessage([{ extension: "doc", count: 1 }])).toBe(
+      "Bu klasörlerde 1 .doc dosyası var; bunlar henüz aranmıyor.",
+    );
+    const counts = [
+      { extension: "doc", count: 1340 },
+      { extension: "xlsx", count: 120 },
+      { extension: "msg", count: 45 },
+    ];
+    expect(unsupportedMessage(counts)).toBe(
+      "Bu klasörlerde 1.340 .doc, 120 .xlsx ve 45 .msg dosyası var; bunlar henüz aranmıyor.",
+    );
   });
 });

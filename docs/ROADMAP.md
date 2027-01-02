@@ -67,7 +67,7 @@ OCR
 - [ ] Arayüzde OCR ilerlemesi ve "taramadan okundu" işareti (#71)
 
 Belge biçimleri
-- [ ] Desteklenmeyen dosyaları uzantıya göre say (#54)
+- [x] Desteklenmeyen dosyaları uzantıya göre say (#54)
 - [x] Eşleşme konumunu genelleştir (#55)
 - [ ] PowerPoint (#56)
 - [ ] Excel (#57)

@@ -102,6 +102,11 @@ export interface IndexSummary {
   lastScanMs: number | null;
 }
 
+export interface UnsupportedCount {
+  extension: string; // noktasız, küçük harf
+  count: number;
+}
+
 interface Commands {
   search(args: { query: string; kind: DocKind | null; limit: number }): Promise<SearchResult>;
   preview(args: { fileId: number; query: string }): Promise<Snippet[]>;
@@ -118,6 +123,7 @@ interface Commands {
   clear_recent_searches(): Promise<void>;
   recent_files(): Promise<RecentFile[]>;
   index_summary(): Promise<IndexSummary>;
+  unsupported_summary(): Promise<UnsupportedCount[]>;
 }
 
 // --- Sahte katman: uydurma veri. Gerçek dosya, kişi veya yol içermez. ---
@@ -466,6 +472,17 @@ const fakeCommands: Commands = {
       return doc ? [{ fileId, path: doc.path, name: fileName(doc.path), kind: doc.kind, openedMs }] : [];
     });
   },
+  async unsupported_summary() {
+    // Uydurma sayılar; klasör kalmayınca sayım da kalmaz.
+    return fakeFolders.length === 0
+      ? []
+      : [
+          { extension: "doc", count: 340 },
+          { extension: "xlsx", count: 120 },
+          { extension: "msg", count: 45 },
+          { extension: "jpg", count: 12 },
+        ];
+  },
   async index_summary() {
     return {
       indexed: FAKE_DOCS.length,
@@ -495,6 +512,7 @@ const realCommands: Commands = {
   clear_recent_searches: () => invoke("clear_recent_searches"),
   recent_files: () => invoke("recent_files"),
   index_summary: () => invoke("index_summary"),
+  unsupported_summary: () => invoke("unsupported_summary"),
 };
 
 const commands: Commands = USE_FAKE ? fakeCommands : realCommands;
@@ -514,6 +532,7 @@ export const addRecentSearch = (query: string, total: number) => commands.add_re
 export const clearRecentSearches = () => commands.clear_recent_searches();
 export const recentFiles = () => commands.recent_files();
 export const indexSummary = () => commands.index_summary();
+export const unsupportedSummary = () => commands.unsupported_summary();
 
 // Dinlemeyi bırakan işlevi döner.
 export async function onScanProgress(listener: (status: ScanStatus) => void): Promise<() => void> {

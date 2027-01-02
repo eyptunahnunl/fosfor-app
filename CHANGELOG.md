@@ -6,6 +6,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ### Eklendi
 
+- Ayarlar'da, klasörlerinizde olup henüz içinde arama yapılamayan dosyaların (.doc, .xlsx, .msg gibi) türüne göre sayısı gösterilir
 - Başlangıç ekranında son aramalar, son açtığınız belgeler ve kaç belgenin aramaya hazır olduğu görünür; son aramalar yalnızca bu bilgisayarda durur ve tek düğmeyle silinir
 - Program açıkken eklenen, değişen, silinen ve taşınan belgeler birkaç saniye içinde aramaya kendiliğinden yansır; yeniden taramak gerekmez
 

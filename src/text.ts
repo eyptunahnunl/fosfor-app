@@ -1,5 +1,13 @@
 // Arayüzden bağımsız küçük yardımcılar; birim testleri text.test.ts içinde.
-import type { DefaultFolder, DocKind, Highlight, Place, ScanStatus, UnreadableReason } from "./api";
+import type {
+  DefaultFolder,
+  DocKind,
+  Highlight,
+  Place,
+  ScanStatus,
+  UnreadableReason,
+  UnsupportedCount,
+} from "./api";
 
 export interface Segment {
   text: string;
@@ -142,4 +150,12 @@ export const REASON_HELP: Record<UnreadableReason, string> = {
 export function kindOf(name: string): DocKind {
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   return extension === "pdf" || extension === "udf" ? extension : "docx";
+}
+
+// "Bu klasörlerde 340 .doc, 120 .xlsx ve 45 .msg dosyası var; bunlar henüz aranmıyor."
+export function unsupportedMessage(counts: UnsupportedCount[]): string {
+  const parts = counts.map(({ extension, count }) => `${count.toLocaleString("tr-TR")} .${extension}`);
+  const last = parts.pop();
+  const list = parts.length === 0 ? last : `${parts.join(", ")} ve ${last}`;
+  return `Bu klasörlerde ${list} dosyası var; bunlar henüz aranmıyor.`;
 }
