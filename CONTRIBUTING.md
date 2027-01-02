@@ -10,7 +10,7 @@ Issue'lara, PR'lara, testlere, ekran görüntülerine ve loglara gerçek belge, 
 
 - Küçük düzeltmeler için doğrudan PR açabilirsin.
 - Yeni özellik veya büyük değişiklik için önce issue aç. Kapsam [docs/PROJECT.md](docs/PROJECT.md), sıradaki işler [docs/ROADMAP.md](docs/ROADMAP.md) içinde.
-- Rust tarafı için [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), arayüz için [docs/DESIGN.md](docs/DESIGN.md) dosyasını oku. Tasarım bağlantıları herkese açık değil; gerekirse issue'da ekran görüntüsü iste.
+- Rust tarafı için [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), arayüz için [docs/DESIGN.md](docs/DESIGN.md) dosyasını oku.
 
 ## Akış
 
