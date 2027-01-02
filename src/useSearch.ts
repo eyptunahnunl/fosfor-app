@@ -6,7 +6,9 @@ import { moveSelection } from "./text";
 import { useIndexVersion } from "./useIndex";
 
 const LIMIT = 200;
-const REMEMBER_MS = 1500; // bu kadar ekranda kalan sorgu "son aramalar"a yazılır
+// Yazmayı bırakıp sonuçlara bu kadar bakılan sorgu "son aramalar"a yazılır. Bir sonuçla
+// ilgilenmek (seçmek, açmak, klasörde göstermek) beklemeden yazar.
+const REMEMBER_MS = 3000;
 
 export const rowId = (fileId: number) => `result-${fileId}`;
 
@@ -79,11 +81,15 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   }, [state]);
 
   const total = state.result?.total ?? 0;
+  const remember = () => {
+    if (total > 0) rememberSearch(state.query, total);
+  };
+  // Her tuş vuruşu süreyi baştan başlatır; yarım kalan kelime yazılmaz.
   useEffect(() => {
-    if (total === 0) return;
-    const timer = setTimeout(() => rememberSearch(state.query, total), REMEMBER_MS);
+    if (!active || state.query !== query) return;
+    const timer = setTimeout(remember, REMEMBER_MS);
     return () => clearTimeout(timer);
-  }, [state.query, total]);
+  }, [active, query, state.query, total]);
 
   const hits = state.result?.hits ?? [];
   const selected = shownHit(hits, selectedId, state.pinned);
@@ -93,9 +99,16 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
     action.catch((error) => setActionError(String(error)));
   }
 
+  // Açılış bitince "son açtığınız belgeler" yenilenir.
+  const [opened, setOpened] = useState(0);
   function open(fileId: number) {
-    if (total > 0) rememberSearch(state.query, total);
-    run(openFile(fileId));
+    remember();
+    run(openFile(fileId).then(() => setOpened((n) => n + 1)));
+  }
+
+  function select(fileId: number) {
+    remember();
+    setSelectedId(fileId);
   }
 
   function clear() {
@@ -113,7 +126,7 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const delta = event.key === "ArrowDown" ? 1 : -1;
-      setSelectedId(hits[moveSelection(hits.indexOf(selected), delta, hits.length)].fileId);
+      select(hits[moveSelection(hits.indexOf(selected), delta, hits.length)].fileId);
     } else if (event.key === "Enter") {
       event.preventDefault();
       open(selected.fileId);
@@ -128,11 +141,15 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
     state,
     hits,
     selected,
-    select: setSelectedId,
+    select,
     actionError,
     run,
     open,
-    reveal: (path: string) => run(revealFile(path)),
+    opened,
+    reveal: (path: string) => {
+      remember();
+      run(revealFile(path));
+    },
     clear,
     searchFor,
     handleKeys,

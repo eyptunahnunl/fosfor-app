@@ -2,12 +2,12 @@ import { expect, test, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 
-// Tauri penceresinde, Rust tarafı bu komutları henüz tanımıyor.
+// Tauri penceresinde, komutlar hata veriyor.
 vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => true }));
 
 import { forgetSearches, loadHome, rememberSearch } from "./homeData";
 
-test("olmayan komutlar sessizce geçilir", async () => {
+test("hata veren komutlar sessizce geçilir", async () => {
   invoke.mockImplementation((name: string) => Promise.reject(`Command ${name} not found`));
   const spies = [vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(console, "log")];
   const apply = vi.fn();
