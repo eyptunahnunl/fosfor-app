@@ -9,6 +9,7 @@ Bu bir plandır; henüz yalnızca Tauri şablonu var.
 | .docx | `zip` + `quick-xml` |
 | PDF | `pdfium-render`; her platformun pdfium kütüphanesi pakete eklenir |
 | UDF | zip içindeki XML (örnek dosyayla doğrulanacak) |
+| Taranmış sayfa | Tesseract 5 ve Türkçe dil verisi, ayrı süreç olarak; pakete eklenir (henüz taramaya bağlı değil) |
 | Dizin | `rusqlite` (bundled) + FTS5, WAL |
 | Tarama | `walkdir` ile boyut ve tarih karşılaştırma, `notify` ile izleme |
 
@@ -24,6 +25,16 @@ trait Extractor {
 Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
 
 pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüphane açılışta paketteki `pdfium/` klasöründen yüklenir; yüklenemezse PDF'ler `io` nedeniyle okunamayanlara düşer.
+
+## OCR
+
+`ocr.rs` taranmış PDF sayfasındaki yazıyı okur: `Ocr::read_pdf_page(yol, sayfa)`. Henüz taramaya, dizine ve arayüze bağlı değildir (#48).
+
+- pdfium sayfayı 300 dpi gri görüntüye çevirir; en çok 20 milyon nokta, büyük sayfada çözünürlük düşer. pdfium kilidi yalnızca bu sırada tutulur.
+- Tesseract ayrı bir süreçtir. Çökerse veya 60 saniyede bitmezse yalnızca o sayfa okunamaz. Görüntü ve metin boruyla aktarılır, diske yazılmaz.
+- `scripts/tesseract-hazirla.mjs`, sürümü ve sağlama toplamı sabit kaynaktan `src-tauri/tesseract/` içine derler: tek dosya, ek kütüphane gerekmez, macOS'ta universal. `tauri dev`, `tauri build` ve `build.rs` betiği kendisi çalıştırır; ilk derleme birkaç dakika sürebilir.
+- Dil verisi `tessdata_fast` deposundaki `tur` modelidir. Ağ erişimi yoktur, çalışırken bir şey indirilmez.
+- Bilinen sınır: yaklaşık 2 dereceden fazla eğik sayfada doğruluk belirgin düşer.
 
 ## Türkçe arama
 
@@ -69,6 +80,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 | Modül | İş |
 | --- | --- |
 | `extract/` | `Extractor` arayüzü; `docx.rs`, `pdf.rs`, `udf.rs` |
+| `ocr.rs` | Taranmış sayfayı Tesseract ile okuma |
 | `normalize.rs` | Türkçe sadeleştirme ve sorgu üretimi |
 | `index.rs` | SQLite şeması, yazma, arama |
 | `snippet.rs` | Eşleşen kelimelerin ve cümlelerin özgün metinde bulunması |

@@ -62,7 +62,7 @@ Arayüz
 - [ ] Son aramalar, son açılan belgeler, dizin özeti komutları (#68)
 
 OCR
-- [ ] Tesseract'ı üç platformda paketle, taranmış PDF sayfasını oku (#66)
+- [x] Tesseract'ı üç platformda paketle, taranmış PDF sayfasını oku (#66)
 - [ ] Taranmış belgeleri arka planda oku ve dizine yaz (#70)
 - [ ] Arayüzde OCR ilerlemesi ve "taramadan okundu" işareti (#71)
 

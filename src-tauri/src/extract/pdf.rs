@@ -123,6 +123,73 @@ fn page_text(
     Ok(Some(text))
 }
 
+/// Gri tonlu sayfa görüntüsü: nokta başına bir bayt, 0 siyah, 255 beyaz.
+pub struct PageImage {
+    pub width: u32,
+    pub height: u32,
+    /// Gerçek çözünürlük; büyük sayfada istenenden düşüktür.
+    pub dpi: u32,
+    /// Satır satır, arada boşluk olmadan; `width * height` bayt.
+    pub pixels: Vec<u8>,
+}
+
+/// Sayfayı görüntüye çevirir (OCR için). `number` 1'den başlar. Görüntü `max_pixels`
+/// noktayı aşacaksa çözünürlük düşürülür: PDF'teki sayfa boyutu dosyayı yazana bağlıdır.
+pub fn render_pdf_page(
+    path: &Path,
+    number: u32,
+    dpi: u32,
+    max_pixels: u32,
+) -> Result<PageImage, ExtractError> {
+    let pdfium = PDFIUM.get().and_then(Option::as_ref);
+    let pdfium = pdfium.ok_or(ExtractError::Io)?;
+    let pdfium = pdfium.lock().unwrap_or_else(PoisonError::into_inner);
+    let document = pdfium.load_pdf_from_file(path, None).map_err(pdf_error)?;
+    let index = number
+        .checked_sub(1)
+        .and_then(|index| PdfPageIndex::try_from(index).ok())
+        .ok_or(ExtractError::Corrupt)?;
+    let page = document.pages().get(index).map_err(pdf_error)?;
+
+    // PDF ölçü birimi 1/72 inçtir.
+    let (page_width, page_height) = (page.width().value, page.height().value);
+    let wanted = dpi as f32 / 72.0;
+    let largest = (max_pixels as f32 / (page_width * page_height)).sqrt();
+    let scale = wanted.min(largest);
+    let size = |points: f32| ((points * scale) as i32).max(1);
+    let (width, height) = (size(page_width), size(page_height));
+    // Bir kenarı aşırı uzun sayfada `max(1)` sınırı aşabilir; sayfa boyutu sayı da olmayabilir.
+    if i64::from(width) * i64::from(height) > i64::from(max_pixels) {
+        return Err(ExtractError::Corrupt);
+    }
+
+    // `Gray` biçiminde pdfium görüntüleri çizmiyor, sayfa bembeyaz çıkıyor. Renkli çizilir,
+    // griye burada çevrilir.
+    let config = PdfRenderConfig::new()
+        .set_fixed_size(width, height)
+        .set_format(PdfBitmapFormat::BGRx);
+    let bitmap = page.render_with_config(&config).map_err(pdf_error)?;
+    let (width, height) = (bitmap.width() as usize, bitmap.height() as usize);
+    let bytes = bitmap.as_raw_bytes();
+    // Nokta başına dört bayt: mavi, yeşil, kırmızı, boş.
+    if bytes.len() != width * height * 4 {
+        return Err(ExtractError::Corrupt);
+    }
+    let (points, _) = bytes.as_chunks::<4>();
+    let pixels = points.iter().map(|p| gray(p[0], p[1], p[2])).collect();
+    Ok(PageImage {
+        width: width as u32,
+        height: height as u32,
+        dpi: (scale * 72.0) as u32,
+        pixels,
+    })
+}
+
+/// Gözün renklere duyarlılığına göre ağırlıklı ortalama (ITU-R BT.601); toplam 256.
+fn gray(blue: u8, green: u8, red: u8) -> u8 {
+    ((u32::from(blue) * 29 + u32::from(green) * 150 + u32::from(red) * 77) / 256) as u8
+}
+
 fn pdf_error(error: PdfiumError) -> ExtractError {
     match error {
         PdfiumError::IoError(error) => error.into(),

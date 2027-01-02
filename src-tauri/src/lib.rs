@@ -2,6 +2,7 @@ mod commands;
 pub mod extract;
 pub mod index;
 pub mod normalize;
+pub mod ocr;
 pub mod scan;
 pub mod scanner;
 pub mod snippet;

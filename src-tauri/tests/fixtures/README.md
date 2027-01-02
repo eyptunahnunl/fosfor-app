@@ -23,6 +23,16 @@ Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen 
 
 Nedenler `docs/ARCHITECTURE.md` içindeki `UnreadableFile.reason` değerleridir.
 
+## Taranmış belgeler (`ocr/`)
+
+`ocr/metin.txt` içindeki uydurma metnin, basılıp taranmış gibi bozulmuş hâlleri. Yalnızca görüntü içerirler. `ocr/tara.py` ile üretilir (Pillow gerekir).
+
+| Dosya | İçerik |
+| --- | --- |
+| `temiz.pdf` | 300 dpi, siyah beyaz |
+| `egik.pdf` | 200 dpi, 1,5 derece eğik, bulanık, gürültülü, JPEG |
+| `dusuk.pdf` | 110 dpi, gürültülü, JPEG |
+
 ## Beklenen metinler
 
 Paragraf ve sayfa numaraları 1'den başlar.

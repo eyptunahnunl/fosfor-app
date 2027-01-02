@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-pub use pdf::init_pdfium;
+pub use pdf::{PageImage, init_pdfium, render_pdf_page};
 
 /// Belgenin aranabilir bir parçası.
 #[derive(Debug, Clone, PartialEq)]
