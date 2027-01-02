@@ -45,10 +45,41 @@ Bitti: tasarımdaki akış gerçek dosyalarla çalışıyor.
 Bitti: gerçek klasörlerde baştan sona taranıyor.
 
 ## 6. İlk sürüm
-- [ ] 0.1.0'ı yayımla, ilk kullanıcının bilgisayarına kur
+- [x] 0.1.0'ı yayımla, ilk kullanıcının bilgisayarına kur
 - [ ] Bir hafta kullansın, istekleri issue olarak yaz
 
 Bitti: ilk geri bildirim listesi çıktı.
 
-## 7. 0.1.0 sonrası
-- [x] Klasör izleme: program açıkken değişen belgeler kendiliğinden dizine girer
+## 7. 1.0.0
+
+Karar: 1.0.0 çıkana kadar ara sürüm yayımlanmaz. İşler `main` dalında birikir, hepsi bitince tek sürüm çıkar. GitHub'da `1.0.0` kilometre taşı bu listeyi izler.
+
+Klasör izleme
+- [x] Program açıkken değişen belgeler kendiliğinden dizine girer (#47)
+
+Arayüz
+- [ ] Yeni tasarım: Sade Sayfa (#67)
+- [ ] Son aramalar, son açılan belgeler, dizin özeti komutları (#68)
+
+OCR
+- [ ] Tesseract'ı üç platformda paketle, taranmış PDF sayfasını oku (#66)
+- [ ] Taranmış belgeleri arka planda oku ve dizine yaz (#70)
+- [ ] Arayüzde OCR ilerlemesi ve "taramadan okundu" işareti (#71)
+
+Belge biçimleri
+- [ ] Desteklenmeyen dosyaları uzantıya göre say (#54)
+- [ ] Eşleşme konumunu genelleştir (#55)
+- [ ] PowerPoint (#56)
+- [ ] Excel (#57)
+- [ ] Düz metin ve CSV (#58)
+- [ ] RTF (#59)
+- [ ] OpenDocument (#60)
+
+Yayın
+- [ ] 1.0.0'ı yayımla (#72)
+
+Bitti: ilk kullanıcı 0.1.1'den güncelleyip taranmış belgelerinde de arama yapabiliyor.
+
+## 8. 1.0.0 sonrası
+- Eski Office biçimleri (#61), e-posta (#62), e-Yazışma Paketi (#63), resim dosyaları (#64)
+- PDF'i ayrı süreçte okuma (#37), CSP (#38)
