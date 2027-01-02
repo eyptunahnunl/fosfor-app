@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { ScanStatus } from "./api";
 import { scanMessage } from "./text";
 import { CloseIcon, SearchIcon, SettingsIcon } from "./icons";
@@ -21,6 +22,11 @@ function SearchScreen({ active, scan, updater, onSettings, onUnreadable }: Props
   const { state, hits, selected, query, home } = search;
   const homeData = useHome(active && home, scan);
   const scanning = scan?.state === "scanning";
+
+  // Ekran gizlenince kaydırma konumu sıfırlanır; dönünce seçili belge yeniden görünür yapılır.
+  useLayoutEffect(() => {
+    if (active && selected) document.getElementById(rowId(selected.fileId))?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   return (
     <div className="app" data-home={home || undefined}>
