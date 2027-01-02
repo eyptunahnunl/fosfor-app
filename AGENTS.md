@@ -28,7 +28,8 @@ Yığın: Tauri 2, arka taraf Rust, arayüz React + TypeScript + Vite.
 - Kullanıcının belgeleri yalnızca okunur. Program onları değiştirmez, taşımaz, silmez.
 - Bozuk veya şifreli dosya programı çökertmez; "okunamayanlar" listesine düşer.
 - Arayüz metinleri Türkçe.
-- OCR MVP kapsamında değil.
+- OCR tamamen bilgisayarda çalışır (Tesseract); belge veya görüntü hiçbir yere gönderilmez.
+- 1.0.0 çıkana kadar ara sürüm yayımlanmaz; işler `main` dalında birikir.
 
 ## Çalışma şekli
 

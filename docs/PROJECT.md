@@ -21,7 +21,9 @@ Fosfor, bilgisayardaki Word, PDF ve UDF belgelerinin içinde kelime arar. İlk k
 - Okunamayan dosyalar listesi
 - Güncelleme butonu
 
-Sonraya kaldı: OCR, eski .doc, dava klasörüne göre gruplama, genel kısayol, alıntı kopyalama.
+1.0.0 kapsamı: OCR (Tesseract), yeni arayüz (Sade Sayfa), klasör izleme, kolay belge biçimleri (pptx, xlsx, txt, csv, rtf, OpenDocument). Ayrıntı `docs/ROADMAP.md` içinde.
+
+Sonraya kaldı: eski .doc ve .xls, e-posta dosyaları, e-Yazışma Paketi (.eyp), resim dosyaları, dava klasörüne göre gruplama, genel kısayol, alıntı kopyalama.
 
 Taranmış PDF'ler yalnızca dosya adıyla bulunur ve program bunu açıkça gösterir.
 
@@ -46,7 +48,7 @@ Buzee (github.com/gsidhu/buzee-tauri) yalnızca referanstır. Kod kopyalanırsa 
 
 | Risk | Önlem |
 | --- | --- |
-| Belgelerin çoğu taranmışsa arama yetersiz kalır | 0.1.0'dan sonra okunamayan sayısına bakıp OCR'ı yeniden değerlendir |
+| Belgelerin çoğu taranmışsa arama yetersiz kalır | İlk kullanıcıda yaklaşık 200 belge okunamadı; OCR 1.0.0 kapsamına alındı (Tesseract) |
 | UDF yapısı beklenenden farklı | UDF okuyucudan önce uydurma içerikli örnek dosya al |
 | pdfium'u üç platforma paketlemek | Derleme hattına erken ekle |
 | Dizin dosyası belge metnini içerir | Kullanıcı klasöründe tut, disk şifrelemesi öner |
