@@ -3,7 +3,7 @@
 Güncelleme 1. aşamada kurulur; böylece ilk teslim edilen sürüm sonradan güncellenebilir. Her aşama "Bitti" koşulu sağlanınca kapanır.
 
 ## 0. Hazırlık
-- [ ] Ad kontrolü: GitHub ve marka
+- [x] Ad kontrolü: GitHub ve marka
 - [x] MIT lisansıyla herkese açık repoyu aç
 - [x] Uydurma test belgeleri hazırla (docx, metinli PDF, taranmış PDF, UDF)
 

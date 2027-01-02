@@ -31,6 +31,7 @@ Taranmış PDF'ler yalnızca dosya adıyla bulunur ve program bunu açıkça gö
 | --- | --- |
 | Tam ifade araması | MVP'de |
 | Lisans | MIT |
+| Ad | Fosfor; repo `fosfor-app`. Marka tescili alınmayacak |
 | Sonuç görünümü | Dosya listesi; her belge bir dava klasörüne bağlı değil |
 | Uygulama kimliği | `com.tunadev.fosfor` (alan adı alınmaz) |
 | Görünüm | Windows yerel uygulaması tarzı |
