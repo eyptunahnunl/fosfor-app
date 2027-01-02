@@ -6,7 +6,9 @@ import {
   folderName,
   moveSelection,
   percentOf,
+  quote,
   scanMessage,
+  splitAround,
   splitHighlights,
   updateMessage,
   whereLabel,
@@ -102,5 +104,29 @@ describe("dayLabel", () => {
     expect(at(2027, 0, 2, 0)).toBe("bugün");
     expect(at(2027, 0, 1, 23)).toBe("dün");
     expect(at(2026, 11, 18, 9)).toBe("18 Aralık 2026");
+  });
+});
+
+describe("splitAround", () => {
+  it("cümleyi ilk eşleşmeden böler, sonraki eşleşmeler işaretli kalır", () => {
+    expect(splitAround("bir iki\nüç iki", [{ start: 4, end: 7 }, { start: 11, end: 14 }])).toEqual({
+      left: "bir ",
+      hit: "iki",
+      right: [
+        { text: " üç ", hit: false },
+        { text: "iki", hit: true },
+      ],
+    });
+  });
+  it("eşleşme yoksa bütün metin sağda kalır", () => {
+    expect(splitAround("bir", [])).toEqual({ left: "", hit: "", right: [{ text: "bir", hit: false }] });
+  });
+});
+
+describe("quote", () => {
+  it("cümlenin ardından belge adını ve yerini yazar", () => {
+    const snippet = { text: " Kira ödendi. ", highlights: [], page: 3, paragraph: null };
+    expect(quote("Ornek.pdf", snippet)).toBe("“Kira ödendi.” (Ornek.pdf, sayfa 3)");
+    expect(quote("Ornek.pdf", { ...snippet, page: null })).toBe("“Kira ödendi.” (Ornek.pdf)");
   });
 });

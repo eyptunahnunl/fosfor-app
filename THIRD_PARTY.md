@@ -14,3 +14,11 @@ PDF okumak için kullanılan hazır derlenmiş kütüphane. Repoda durmaz; `src-
 | Derleme (sürüm `chromium/8179`) | <https://github.com/bblanchon/pdfium-binaries> | MIT, Copyright 2014-2025 Benoit Blanchon |
 
 pdfium'un ve içindeki kütüphanelerin (FreeType, ICU, libjpeg-turbo, OpenJPEG, zlib ve diğerleri) lisans metinleri indirilen arşivden alınır ve programla birlikte `pdfium/LICENSE` ve `pdfium/licenses/` içinde dağıtılır.
+
+## Yazı tipleri
+
+Arayüzün yazı tipi dosyaları `src/fonts/` içindedir ve programla birlikte dağıtılır; internetten yüklenmez. Dosyalar Fontsource paketlerinden alındı.
+
+| Yazı tipi | Kaynak | Lisans |
+| --- | --- | --- |
+| Sofia Sans Semi Condensed | <https://github.com/lettersoup/Sofia-Sans> | SIL Open Font License 1.1, Copyright 2019 The Sofia Sans Project Authors; metni `src/fonts/sofia-sans-semi-condensed-OFL.txt` |
