@@ -85,6 +85,141 @@ def docx(*bloklar):
     )
 
 
+# --- .pptx ---
+
+
+def sekil(metin):
+    """Metni taşıyan şekil. Sunumda paragraf <a:p>, metin <a:t> içindedir."""
+    parcalar = metin if isinstance(metin, tuple) else (metin,)
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Metin"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>'
+        f"<p:txBody><a:bodyPr/>{slayt_paragrafi(*parcalar)}</p:txBody></p:sp>"
+    )
+
+
+def slayt_paragrafi(*parcalar):
+    return "<a:p>" + "".join(f"<a:r><a:t>{escape(p)}</a:t></a:r>" for p in parcalar) + "</a:p>"
+
+
+def grup(*sekiller):
+    return (
+        '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="Grup"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        f"<p:grpSpPr/>{''.join(sekiller)}</p:grpSp>"
+    )
+
+
+def cerceve(tur, icerik):
+    """Tablo ve SmartArt'ın durduğu çerçeve."""
+    return (
+        '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Cerceve"/><p:cNvGraphicFramePr/>'
+        '<p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></p:xfrm>'
+        f'<a:graphic><a:graphicData uri="{OOXML}/drawingml/2006/{tur}">{icerik}</a:graphicData>'
+        "</a:graphic></p:graphicFrame>"
+    )
+
+
+def slayt_tablosu(satirlar):
+    hucre = "<a:tc><a:txBody><a:bodyPr/>{}</a:txBody><a:tcPr/></a:tc>"
+    govde = "".join(
+        '<a:tr h="1">' + "".join(hucre.format(slayt_paragrafi(h)) for h in satir) + "</a:tr>"
+        for satir in satirlar
+    )
+    sutunlar = '<a:gridCol w="1"/>' * len(satirlar[0])
+    return cerceve("table", f"<a:tbl><a:tblPr/><a:tblGrid>{sutunlar}</a:tblGrid>{govde}</a:tbl>")
+
+
+SLAYT_NO = '<a:p><a:fld id="{00000000-0000-0000-0000-000000000000}" type="slidenum"><a:t>9</a:t></a:fld></a:p>'
+
+
+def pptx(slaytlar):
+    """Slaytlar sunumdaki sırayla verilir; `dosya` zip içindeki addır.
+
+    En küçük yapıdır, ana slayt ve tema içermez; okuyucu onlara bakmaz.
+    """
+    ns = (
+        f'xmlns:a="{OOXML}/drawingml/2006/main" xmlns:p="{OOXML}/presentationml/2006/main" '
+        f'xmlns:r="{OOXML}/officeDocument/2006/relationships" '
+        f'xmlns:dgm="{OOXML}/drawingml/2006/diagram"'
+    )
+    tur = f"{OOXML}/officeDocument/2006/relationships"
+
+    def baglar(liste):
+        ogeler = "".join(
+            f'<Relationship Id="{kimlik}" Type="{tur}/{ad}" Target="{hedef}"/>'
+            for kimlik, ad, hedef in liste
+        )
+        return f'{XML}<Relationships xmlns="{OOXML}/package/2006/relationships">{ogeler}</Relationships>'
+
+    def agac(sekiller):
+        return (
+            '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/>'
+            f"</p:nvGrpSpPr><p:grpSpPr/>{''.join(sekiller)}</p:spTree></p:cSld>"
+        )
+
+    icerik_turu = "application/vnd.openxmlformats-officedocument"
+    parcalar = [("/ppt/presentation.xml", "presentationml.presentation.main")]
+    dosyalar = [
+        ("_rels/.rels", baglar([("rId1", "officeDocument", "ppt/presentation.xml")])),
+        (
+            "ppt/presentation.xml",
+            f"{XML}<p:presentation {ns}><p:sldIdLst>"
+            + "".join(f'<p:sldId id="{256 + i}" r:id="rId{i}"/>' for i in range(1, len(slaytlar) + 1))
+            + '</p:sldIdLst><p:notesSz cx="6858000" cy="9144000"/></p:presentation>',
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            baglar(
+                (f"rId{i}", "slide", f"slides/{s['dosya']}") for i, s in enumerate(slaytlar, 1)
+            ),
+        ),
+    ]
+    for s in slaytlar:
+        ad = s["dosya"]
+        gizli = ' show="0"' if s.get("gizli") else ""
+        sekiller, bag = list(s["sekiller"]), []
+        parcalar.append((f"/ppt/slides/{ad}", "presentationml.slide"))
+        if "not" in s:
+            bag.append(("rId1", "notesSlide", f"../notesSlides/{ad}"))
+            parcalar.append((f"/ppt/notesSlides/{ad}", "presentationml.notesSlide"))
+            no = sekil("").replace("<a:p><a:r><a:t></a:t></a:r></a:p>", SLAYT_NO)
+            dosyalar.append(
+                (
+                    f"ppt/notesSlides/{ad}",
+                    f"{XML}<p:notes {ns}>{agac([sekil(s['not']), no])}</p:notes>",
+                )
+            )
+        if "smartart" in s:
+            bag.append(("rId2", "diagramData", f"../diagrams/{ad}"))
+            parcalar.append((f"/ppt/diagrams/{ad}", "drawingml.diagramData"))
+            sekiller.append(cerceve("diagram", '<dgm:relIds r:dm="rId2"/>'))
+            noktalar = "".join(
+                f'<dgm:pt modelId="{i}"><dgm:t><a:bodyPr/>{slayt_paragrafi(m)}</dgm:t></dgm:pt>'
+                for i, m in enumerate(s["smartart"], 1)
+            )
+            dosyalar.append(
+                (
+                    f"ppt/diagrams/{ad}",
+                    f"{XML}<dgm:dataModel {ns}><dgm:ptLst>{noktalar}</dgm:ptLst></dgm:dataModel>",
+                )
+            )
+        dosyalar.append((f"ppt/slides/{ad}", f"{XML}<p:sld {ns}{gizli}>{agac(sekiller)}</p:sld>"))
+        if bag:
+            dosyalar.append((f"ppt/slides/_rels/{ad}.rels", baglar(bag)))
+    turler = "".join(
+        f'<Override PartName="{yol}" ContentType="{icerik_turu}.{t}+xml"/>' for yol, t in parcalar
+    )
+    dosyalar.insert(
+        0,
+        (
+            "[Content_Types].xml",
+            f'{XML}<Types xmlns="{OOXML}/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            f"{turler}</Types>",
+        ),
+    )
+    return zip_yap(dosyalar)
+
+
 # --- PDF ---
 
 # Standart PDF yazı tipinde bu harflerin kodu yok; 128'den başlayan kodlara atanır.
@@ -296,6 +431,32 @@ def main():
         paragraf("Kira Sözleş", "mesi uyarınca kiraya verenin alacağı her ayın başında ödenir."),
         paragraf("Iğdır'daki ılık bahçe için güvence bedeli & şartlar ayrıca düzenlenmiştir."),
     )
+    # Dosya adlarındaki numaralar bilerek sunumdaki sıradan farklı.
+    sunum = pptx(
+        [
+            {
+                "dosya": "slide3.xml",
+                "sekiller": [
+                    sekil("ÖRNEK DAVA SUNUMU"),
+                    sekil(("Kira Sözleş", "mesi uyarınca alacak doğmuştur.")),
+                ],
+                "not": "Duruşmada önce bilirkişi raporunu göster.",
+            },
+            {
+                "dosya": "slide1.xml",
+                "sekiller": [
+                    slayt_tablosu([["Kalem", "Tutar"], ["Kira & aidat", "1.500 TL"]]),
+                    grup(grup(sekil("Gruplanmış kutuda tahliye tarihi"))),
+                ],
+                "smartart": ["Arabuluculuk", "İstinaf"],
+            },
+            {
+                "dosya": "slide2.xml",
+                "sekiller": [sekil("Gizli slaytta uzlaşma teklifi")],
+                "gizli": True,
+            },
+        ]
+    )
     belgeler = {
         "sozlesme.docx": sozlesme,
         "tablo.docx": docx(
@@ -306,6 +467,8 @@ def main():
         ),
         # Yarıda kesilmiş zip: dosya dizini sonda olduğu için açılamaz.
         "bozuk.docx": sozlesme[: len(sozlesme) // 2],
+        "sunum.pptx": sunum,
+        "bozuk.pptx": sunum[: len(sunum) // 2],
         "iki-sayfa.pdf": metinli_pdf(
             [
                 ["ÖRNEK BİLİRKİŞİ RAPORU", "Birinci sayfada kiracının borcu incelenmiştir."],

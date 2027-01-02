@@ -28,8 +28,8 @@ const MAX_OPEN_FOLDERS: usize = 10;
 /// önce destekleneceğine bakmak içindir. Okuyucusu olan dosya hiç sayılmaz; yine de bir
 /// biçim desteklenince buradan silin.
 const UNSUPPORTED: &[&str] = &[
-    "doc", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg",
-    "eyp", "tif", "tiff", "png", "jpg", "jpeg",
+    "doc", "xls", "xlsx", "ppt", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg", "eyp",
+    "tif", "tiff", "png", "jpg", "jpeg",
 ];
 
 /// İzlemenin bildirdiği yollar. Değer `true` ise yol bir klasör olduğunda içi de taranır
@@ -470,6 +470,7 @@ pub fn doc_kind(path: &Path) -> Option<DocKind> {
         "docx" => Some(DocKind::Docx),
         "pdf" => Some(DocKind::Pdf),
         "udf" => Some(DocKind::Udf),
+        "pptx" => Some(DocKind::Pptx),
         _ => None,
     }
 }
@@ -688,6 +689,7 @@ mod tests {
             "a.docx",
             "B.PDF",
             "alt/c.udf",
+            "d.pptx",
             "not.txt",
             "uzantisiz",
             "~$a.docx",
@@ -700,10 +702,10 @@ mod tests {
 
         let (result, _) = Fake::default().scan(&mut index);
 
-        assert_eq!(names(&index), ["B.PDF", "a.docx", "c.udf"]);
-        assert_eq!(result.progress, progress(3, 3, 0));
+        assert_eq!(names(&index), ["B.PDF", "a.docx", "c.udf", "d.pptx"]);
+        assert_eq!(result.progress, progress(4, 4, 0));
         assert!(!result.cancelled);
-        assert_eq!(index.counts().unwrap().indexed, 3);
+        assert_eq!(index.counts().unwrap().indexed, 4);
     }
 
     #[cfg(unix)]
@@ -1022,6 +1024,15 @@ mod tests {
             fake.scan_changes(&mut index, &changes),
             ["a.docx", "y.docx", "z.docx", "c.docx"]
         );
+    }
+
+    /// Bir biçim desteklenince listeden silinmesi unutulmasın.
+    #[test]
+    fn supported_extensions_are_not_listed_as_unsupported() {
+        for extension in UNSUPPORTED {
+            let path = format!("a.{extension}");
+            assert!(extractor_for(Path::new(&path)).is_none(), "{extension}");
+        }
     }
 
     #[test]

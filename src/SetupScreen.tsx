@@ -16,7 +16,7 @@ function SetupScreen({ scan, onDone }: { scan: ScanStatus | null; onDone: () => 
         <>
           <h1>Belgeleriniz hangi klasörlerde?</h1>
           <p>
-            Fosfor bu klasörlerdeki Word, PDF ve UDF belgelerini okur, sonra içlerinde kelime arar.
+            Fosfor bu klasörlerdeki Word, PowerPoint, PDF ve UDF belgelerini okur, sonra içlerinde kelime arar.
             Belgeler değişmez ve bu bilgisayardan çıkmaz.
           </p>
           <div className="sheet">

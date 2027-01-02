@@ -69,7 +69,7 @@ OCR
 Belge biçimleri
 - [x] Desteklenmeyen dosyaları uzantıya göre say (#54)
 - [x] Eşleşme konumunu genelleştir (#55)
-- [ ] PowerPoint (#56)
+- [x] PowerPoint (#56)
 - [ ] Excel (#57)
 - [ ] Düz metin ve CSV (#58)
 - [ ] RTF (#59)

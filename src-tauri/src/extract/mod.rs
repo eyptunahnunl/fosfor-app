@@ -1,7 +1,9 @@
 //! Belgelerin metnini çıkaran okuyucular. Her dosya türü ayrı bir modüldür.
 
 mod docx;
+mod office;
 mod pdf;
+mod pptx;
 mod udf;
 
 use std::io;
@@ -32,6 +34,8 @@ pub enum Place {
     Paragraph { number: u32 },
     /// Sunum slaytı
     Slide { number: u32 },
+    /// Slaydın konuşmacı notu; slaytta görünmediği için ayrı gösterilir
+    SlideNotes { number: u32 },
     /// Tablo satırı. `sheet` çalışma sayfasının adıdır; CSV'de yoktur.
     Row { sheet: Option<String>, number: u32 },
     /// Numarasıyla değil adıyla gösterilen bölüm (e-postanın eki gibi)
@@ -89,6 +93,7 @@ pub fn extractor_for(path: &Path) -> Option<&'static dyn Extractor> {
         "docx" => Some(&docx::DocxExtractor),
         "udf" => Some(&udf::UdfExtractor),
         "pdf" => Some(&pdf::PdfExtractor),
+        "pptx" => Some(&pptx::PptxExtractor),
         _ => None,
     }
 }
@@ -103,6 +108,7 @@ mod tests {
         assert!(extractor_for(Path::new("A.DOCX")).is_some());
         assert!(extractor_for(Path::new("a.udf")).is_some());
         assert!(extractor_for(Path::new("a.pdf")).is_some());
+        assert!(extractor_for(Path::new("a.pptx")).is_some());
         assert!(extractor_for(Path::new("a.txt")).is_none());
         assert!(extractor_for(Path::new("docx")).is_none());
     }
@@ -115,6 +121,7 @@ mod tests {
             Place::Page { number: 3 },
             Place::Paragraph { number: 9 },
             Place::Slide { number: 4 },
+            Place::SlideNotes { number: 4 },
             Place::Row { sheet, number: 42 },
             Place::Row {
                 sheet: None,
@@ -129,6 +136,7 @@ mod tests {
                 { "kind": "page", "number": 3 },
                 { "kind": "paragraph", "number": 9 },
                 { "kind": "slide", "number": 4 },
+                { "kind": "slideNotes", "number": 4 },
                 { "kind": "row", "sheet": "Sayfa1", "number": 42 },
                 { "kind": "row", "sheet": null, "number": 42 },
                 { "kind": "section", "name": "Ek" },

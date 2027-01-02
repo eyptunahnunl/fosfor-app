@@ -15,6 +15,8 @@ Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen 
 | `sozlesme.docx` | Türkçe harfler, ekli kelimeler | 3 paragraf |
 | `tablo.docx` | Paragraflar ve 3×2 tablo | 9 paragraf |
 | `bozuk.docx` | `sozlesme.docx` dosyasının ilk yarısı; zip olarak açılamaz | Okunamaz: `corrupt` |
+| `sunum.pptx` | Üç slayt: not, tablo, iç içe grup, SmartArt, gizli slayt; dosya adları sunum sırasından farklı | 11 parça |
+| `bozuk.pptx` | `sunum.pptx` dosyasının ilk yarısı | Okunamaz: `corrupt` |
 | `iki-sayfa.pdf` | Metinli, iki sayfa | 2 sayfa |
 | `zor-duzen.pdf` | Satır sonunda tireyle bölünmüş kelime, boş 2. sayfa, sol alt köşesi (0, 0) olmayan sayfalar | Metinli 2 sayfa: 1 ve 3 |
 | `taranmis.pdf` | Tek sayfa, yalnızca görüntü; görüntüde "TARAMA" yazar | Okunamaz: `no_text` |
@@ -60,6 +62,14 @@ Tablo hücrelerindeki paragraflar da belge sırasıyla sayılır.
 7. `2.750 TL`
 8. `Gecikme hâlinde borçluya ihtar gönderilir.`
 9. `Taraflar bu planı kabul etmiştir.`
+
+### `sunum.pptx`
+
+- Slayt 1 (`slide3.xml`): `ÖRNEK DAVA SUNUMU`, `Kira Sözleşmesi uyarınca alacak doğmuştur.` Notu: `Duruşmada önce bilirkişi raporunu göster.`
+- Slayt 2 (`slide1.xml`): tablo `Kalem`, `Tutar`, `Kira & aidat`, `1.500 TL`; grup içinde `Gruplanmış kutuda tahliye tarihi`; SmartArt `Arabuluculuk`, `İstinaf`
+- Slayt 3 (`slide2.xml`, gizli): `Gizli slaytta uzlaşma teklifi`
+
+Not sayfasındaki slayt numarası alanı (`9`) sonuçta yer almaz. Dosya en küçük yapıdadır; ana slayt ve tema içermediği için PowerPoint'te açılması beklenmez.
 
 ### `iki-sayfa.pdf`
 

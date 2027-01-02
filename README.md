@@ -5,7 +5,7 @@
 
 [English](#english)
 
-Bilgisayarınızdaki Word (.docx), metinli PDF ve UDF belgelerinin içinde kelime arayan, ücretsiz ve açık kaynaklı bir program. Windows, macOS ve Linux'ta çalışır.
+Bilgisayarınızdaki Word (.docx), PowerPoint (.pptx), metinli PDF ve UDF belgelerinin içinde kelime arayan, ücretsiz ve açık kaynaklı bir program. Windows, macOS ve Linux'ta çalışır.
 
 ## İndir ve kur
 
@@ -84,7 +84,7 @@ Katkı vermek için [CONTRIBUTING.md](CONTRIBUTING.md), teknik plan için [docs/
 
 ## English
 
-Fosfor is a free, open source desktop app that searches inside the Word (.docx), text-based PDF and UDF (the Turkish judiciary's document format) files on your computer. It runs on Windows, macOS and Linux, and its interface is in Turkish.
+Fosfor is a free, open source desktop app that searches inside the Word (.docx), PowerPoint (.pptx), text-based PDF and UDF (the Turkish judiciary's document format) files on your computer. It runs on Windows, macOS and Linux, and its interface is in Turkish.
 
 **Download:** get the [latest release](https://github.com/eyptunahnunl/fosfor-app/releases/latest): `x64-setup.exe` for Windows, `.dmg` for macOS 13 or later, `.AppImage` or `.deb` for Linux. The packages are not yet signed with Microsoft or Apple certificates, so you will see a warning on first launch. On Windows choose "More info", then "Run anyway". On macOS try to open the app once, then choose "Open Anyway" under System Settings → Privacy & Security.
 

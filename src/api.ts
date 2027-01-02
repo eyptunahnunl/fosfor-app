@@ -9,7 +9,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { percentOf } from "./text";
 
-export type DocKind = "docx" | "pdf" | "udf";
+export type DocKind = "docx" | "pdf" | "udf" | "pptx";
 
 // start ve end, text içinde UTF-16 birimi cinsindendir.
 export interface Highlight {
@@ -19,7 +19,7 @@ export interface Highlight {
 
 // Cümlenin belgedeki yeri. Ekrandaki karşılığını text.ts içindeki placeLabel yazar.
 export type Place =
-  | { kind: "page" | "paragraph" | "slide"; number: number }
+  | { kind: "page" | "paragraph" | "slide" | "slideNotes"; number: number }
   | { kind: "row"; sheet: string | null; number: number } // CSV'de sheet null'dır
   | { kind: "section"; name: string }
   | { kind: "none" };
@@ -133,7 +133,7 @@ interface FakeDoc {
   path: string;
   kind: DocKind;
   modifiedMs: number;
-  parts: [number, string][]; // [sayfa veya paragraf numarası, cümle]
+  parts: [number, string][]; // [sayfa, paragraf veya slayt numarası, cümle]
 }
 
 const day = (month: number, date: number) => Date.UTC(2026, month - 1, date, 9);
@@ -286,6 +286,16 @@ const FAKE_DOCS: FakeDoc[] = [
     ],
   },
   {
+    fileId: 30,
+    path: "/home/ornek/Belgeler/Sunumlar/İş hukuku eğitimi.pptx",
+    kind: "pptx",
+    modifiedMs: day(10, 20),
+    parts: [
+      [4, "Kıdem tazminatının koşulları"],
+      [9, "Fazla mesai alacağında ispat yükü işçidedir."],
+    ],
+  },
+  {
     fileId: 29,
     path: "/home/ornek/İndirilenler/Emsal karar özeti.pdf",
     kind: "pdf",
@@ -316,12 +326,14 @@ function findHighlights(text: string, words: string[]): Highlight[] {
   return found;
 }
 
+const FAKE_PLACES = { docx: "paragraph", pdf: "page", udf: "paragraph", pptx: "slide" } as const;
+
 function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
   return doc.parts
     .map(([number, text]): Snippet => ({
       text,
       highlights: findHighlights(text, words),
-      place: { kind: doc.kind === "pdf" ? "page" : "paragraph", number },
+      place: { kind: FAKE_PLACES[doc.kind], number },
     }))
     .filter((s) => s.highlights.length > 0);
 }

@@ -6,7 +6,7 @@ Bu bir plandır; henüz yalnızca Tauri şablonu var.
 
 | Parça | Seçim |
 | --- | --- |
-| .docx | `zip` + `quick-xml` |
+| .docx, .pptx | `zip` + `quick-xml` |
 | PDF | `pdfium-render`; her platformun pdfium kütüphanesi pakete eklenir |
 | UDF | zip içindeki XML (örnek dosyayla doğrulanacak) |
 | Taranmış sayfa | Tesseract 5 ve Türkçe dil verisi, ayrı süreç olarak; pakete eklenir |
@@ -22,7 +22,9 @@ trait Extractor {
 }
 ```
 
-Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. Okuyucu metni parçalara böler; her parça belgedeki yerini (`Place`) taşır: PDF'te sayfa, .docx ve UDF'de paragraf; slayt, tablo satırı ve adlı bölüm yeni biçimler için hazırdır. Parçalar belge sırasıyla döner, aynı yer birden çok parçada geçebilir. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
+Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. Okuyucu metni parçalara böler; her parça belgedeki yerini (`Place`) taşır: PDF'te sayfa, .docx ve UDF'de paragraf, .pptx'te slayt; tablo satırı ve adlı bölüm yeni biçimler için hazırdır. Parçalar belge sırasıyla döner, aynı yer birden çok parçada geçebilir. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
+
+Sunumda slayt numarası `presentation.xml` içindeki sıradır, dosya adındaki numara değildir; gizli slaytlar da okunur ve sayılır. Her paragraf ayrı parçadır. Konuşmacı notu `slideNotes` türüyle ayrılır ("Slayt 4, notlar"), çünkü eşleşme slaytta görünmez. Tablo, grup ve SmartArt metni okunur; grafik, yorum, alternatif metin, gömülü belge ve ana slayt okunmaz.
 
 pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüphane açılışta paketteki `pdfium/` klasöründen yüklenir; yüklenemezse PDF'ler `io` nedeniyle okunamayanlara düşer.
 
@@ -73,7 +75,7 @@ Sayfa okuma (`ocr.rs`, `straighten.rs`)
 - Dizin uygulamanın yerel veri klasöründe durur. Klasör macOS ve Linux'ta yalnızca kullanıcının kendisine açıktır (`0700`). Silinen metnin üstüne yazılır (`secure_delete`).
 - Son aramalar (en çok 8) ve son açılan belgeler (en çok 8) yalnızca bu dizinde durur; günlüğe ve hata metnine yazılmaz. Aynı arama sadeleştirilmiş hâliyle bir kez tutulur; aranacak kelimesi olmayan veya 200 karakterden uzun sorgu yazılmaz. `clear_recent_searches` WAL dosyasını da boşaltır. Dizinden düşen belge son açılanlardan da düşer.
 - Okunmayan belge türleri (`scan.rs` içindeki `UNSUPPORTED` listesi: `.doc`, `.xlsx`, `.msg`, resimler gibi) yalnızca uzantı ve adet olarak sayılır; dosya adı ve yolu saklanmaz. Taramanın atladıkları sayılmaz. Sayım tam taramada (görünür veya 15 dakikalık yedek) klasör başına yeniden hesaplanır; klasör izlemenin tek tek yol işleri onu değiştirmez. Erişilemeyen klasörün sayımı kalır, kaldırılan klasörünki silinir.
-- Okuyucuların sınırı: açılmış XML en çok 100 MiB, PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
+- Okuyucuların sınırı: açılmış XML en çok 100 MiB (sunumda bütün parçaların toplamı), PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
 
 ### Klasör izleme
 
@@ -94,7 +96,7 @@ Sayfa okuma (`ocr.rs`, `straighten.rs`)
 
 | Modül | İş |
 | --- | --- |
-| `extract/` | `Extractor` arayüzü; `docx.rs`, `pdf.rs`, `udf.rs` |
+| `extract/` | `Extractor` arayüzü; `docx.rs`, `pptx.rs`, `pdf.rs`, `udf.rs`; `office.rs` docx ve pptx'in ortak zip ve XML kodu |
 | `ocr.rs` | Sayfa görüntüsünü Tesseract ile okuma |
 | `ocr_queue.rs` | Taranmış sayfaları bulma, sırayla okuma, ilerleme |
 | `straighten.rs` | Taranmış sayfanın yönünü ve eğikliğini düzeltme |
@@ -115,14 +117,15 @@ Arayüz Rust tarafını yalnızca bu komutlarla çağırır. Alan adları JSON'd
 Arayüz bu tipleri `src/api.ts` içinde tutar ve `invoke` çağrılarını yalnızca oradan yapar. Backend hazır olmayan komutlar için aynı dosyada uydurma veri dönen bir sahte katman kullanılır.
 
 ```ts
-type DocKind = "docx" | "pdf" | "udf";
+type DocKind = "docx" | "pdf" | "udf" | "pptx";
 
 // start ve end, text içinde UTF-16 birimi cinsindendir; JS'te text.slice(start, end) eşleşmeyi verir.
 interface Highlight { start: number; end: number }
 
 // Cümlenin belgedeki yeri. Türkçe etiketi arayüz üretir ("Slayt 4", "Sayfa1, satır 42").
 type Place =
-  | { kind: "page" | "paragraph" | "slide"; number: number } // PDF | docx ve UDF | sunum
+  | { kind: "page" | "paragraph"; number: number }   // PDF | docx ve UDF
+  | { kind: "slide" | "slideNotes"; number: number } // sunum: slayt | konuşmacı notu
   | { kind: "row"; sheet: string | null; number: number }    // tablo; CSV'de sheet null'dır
   | { kind: "section"; name: string }                        // numarasıyla değil adıyla gösterilen bölüm
   | { kind: "none" };                                        // gösterilecek yer yok
