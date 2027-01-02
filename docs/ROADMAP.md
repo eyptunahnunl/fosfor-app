@@ -58,7 +58,7 @@ Klasör izleme
 - [x] Program açıkken değişen belgeler kendiliğinden dizine girer (#47)
 
 Arayüz
-- [ ] Yeni tasarım: Sade Sayfa (#67)
+- [x] Yeni tasarım: Sade Sayfa (#67)
 - [x] Son aramalar, son açılan belgeler, dizin özeti komutları (#68)
 
 OCR
@@ -75,11 +75,36 @@ Belge biçimleri
 - [ ] RTF (#59)
 - [ ] OpenDocument (#60)
 
+Alıntı kopyalama
+- [ ] Parçaya kesilmemiş cümleyi ve paragrafı ekle (#79)
+- [ ] Cümleyi veya paragrafı kaynağıyla panoya kopyala (#80)
+
 Yayın
 - [ ] 1.0.0'ı yayımla (#72)
 
 Bitti: ilk kullanıcı 0.1.1'den güncelleyip taranmış belgelerinde de arama yapabiliyor.
 
 ## 8. 1.0.0 sonrası
+
+### 1.1.0
+
+GitHub'da `1.1.0` kilometre taşı bu listeyi izler.
+
+Akıllı arama (#89)
+- [ ] Esas no, IBAN ve TC kimlik numarasını ayırıcı farkıyla bul (#90)
+- [ ] Tarihleri farklı yazılsa da bul (#91)
+
+Tarih ve klasör filtresi (#86)
+- [ ] Aramaya klasör ve değiştirilme tarihi süzgeci (#87)
+- [ ] Süzgeç arayüzü (#88)
+
+Genel kısayol (#81)
+- [ ] Sistem tepsisinde kalma ve tek örnek (#82)
+- [ ] Her yerden tuş bileşimiyle arama penceresi (#83)
+- [ ] Bilgisayar açılışında başlama (#84)
+- [ ] Ayarlar'da arka plan, açılış ve kısayol seçenekleri (#85)
+
+### Sürümü belli olmayanlar
+
 - Eski Office biçimleri (#61), e-posta (#62), e-Yazışma Paketi (#63), resim dosyaları (#64)
 - PDF'i ayrı süreçte okuma (#37), CSP (#38)
