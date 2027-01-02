@@ -28,7 +28,7 @@ function Preview({ hit, query, error, onOpen, onReveal }: Props) {
     return () => {
       stale = true;
     };
-  }, [hit.fileId, query]);
+  }, [hit.fileId, hit.modifiedMs, query]); // belge değiştiyse cümleler yeniden alınır
 
   return (
     <>
