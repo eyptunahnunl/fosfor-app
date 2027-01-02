@@ -6,6 +6,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ### Eklendi
 
+- PowerPoint (.pptx) sunumlarında arama: slaytlar, tablolar, SmartArt, gizli slaytlar ve konuşmacı notları; sonuçta slayt numarası görünür
 - Taranmış PDF belgeleri artık aranabiliyor: program yazıları arka planda, bu bilgisayarda okur; hiçbir belge internete gönderilmez. Okuma siz programı kullanırken yavaş yavaş ilerler, programı kapatıp açınca kaldığı yerden sürer. Eğik, yan veya ters taranmış sayfalar da okunur
 - Ayarlar'da, klasörlerinizde olup henüz içinde arama yapılamayan dosyaların (.doc, .xlsx, .msg gibi) türüne göre sayısı gösterilir
 - Başlangıç ekranında son aramalar, son açtığınız belgeler ve kaç belgenin aramaya hazır olduğu görünür; son aramalar yalnızca bu bilgisayarda durur ve tek düğmeyle silinir

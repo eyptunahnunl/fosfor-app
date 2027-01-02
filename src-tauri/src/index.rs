@@ -211,6 +211,7 @@ pub enum DocKind {
     Docx,
     Pdf,
     Udf,
+    Pptx,
 }
 
 /// Dizine yazılacak dosyanın bilgileri. `&'a str`: metinler kopyalanmaz, çağırandan
@@ -692,6 +693,7 @@ fn doc_kind_name(kind: DocKind) -> &'static str {
         DocKind::Docx => "docx",
         DocKind::Pdf => "pdf",
         DocKind::Udf => "udf",
+        DocKind::Pptx => "pptx",
     }
 }
 
@@ -702,6 +704,7 @@ impl FromSql for DocKind {
             "docx" => Ok(DocKind::Docx),
             "pdf" => Ok(DocKind::Pdf),
             "udf" => Ok(DocKind::Udf),
+            "pptx" => Ok(DocKind::Pptx),
             _ => Err(FromSqlError::InvalidType),
         }
     }
@@ -713,6 +716,7 @@ fn place_columns(place: &Place) -> (&'static str, Option<u32>, Option<&str>) {
         Place::Page { number } => ("page", Some(*number), None),
         Place::Paragraph { number } => ("paragraph", Some(*number), None),
         Place::Slide { number } => ("slide", Some(*number), None),
+        Place::SlideNotes { number } => ("slide_notes", Some(*number), None),
         // as_deref: `&Option<String>` yerine, metni kopyalamadan `Option<&str>` verir.
         Place::Row { sheet, number } => ("row", Some(*number), sheet.as_deref()),
         Place::Section { name } => ("section", None, Some(name)),
@@ -731,6 +735,9 @@ fn read_page(row: &Row) -> rusqlite::Result<Page> {
             number: row.get(1)?,
         },
         "slide" => Place::Slide {
+            number: row.get(1)?,
+        },
+        "slide_notes" => Place::SlideNotes {
             number: row.get(1)?,
         },
         "row" => Place::Row {
@@ -2133,7 +2140,8 @@ mod tests {
             let name = "Ek".to_string();
             let places = [
                 Place::Slide { number: 4 },
-                Place::Slide { number: 4 }, // aynı slaytın notu
+                Place::Slide { number: 4 }, // aynı slaytta ikinci paragraf
+                Place::SlideNotes { number: 4 },
                 row(Some("Sayfa1"), 42),
                 row(Some("Özet"), 2), // numara geri gider, belge sırası bozulmaz
                 row(Some("Özet"), 42),
@@ -2187,6 +2195,7 @@ mod tests {
             ("tablo.docx", DocKind::Docx),
             ("iki-sayfa.pdf", DocKind::Pdf),
             ("taranmis.pdf", DocKind::Pdf),
+            ("sunum.pptx", DocKind::Pptx),
         ] {
             let path = fixtures.join(name);
             let info = FileInfo {
@@ -2205,10 +2214,16 @@ mod tests {
             names
         };
 
-        assert_eq!(names("sozlesme"), ["sozlesme.docx"]);
-        assert_eq!(names("alacak"), ["iki-sayfa.pdf", "sozlesme.docx"]);
+        assert_eq!(names("sozlesme"), ["sozlesme.docx", "sunum.pptx"]);
+        assert_eq!(
+            names("alacak"),
+            ["iki-sayfa.pdf", "sozlesme.docx", "sunum.pptx"]
+        );
         assert_eq!(names("ikinci taksit"), ["tablo.docx"]);
+        assert_eq!(names("tahliye istinaf uzlasma"), ["sunum.pptx"]);
         assert_eq!(names("\"bilirkişi raporu\""), ["iki-sayfa.pdf"]);
+        let hits = index.search("raporunu", None, 10).unwrap().hits;
+        assert_eq!(places(&hits[0].snippets), [Place::SlideNotes { number: 1 }]);
         assert_eq!(names("taranmış"), ["taranmis.pdf"]);
 
         let hits = index.search("alacak", Some(DocKind::Pdf), 10).unwrap().hits;

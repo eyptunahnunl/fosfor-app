@@ -49,6 +49,7 @@ describe("placeLabel", () => {
     expect(placeLabel({ kind: "page", number: 3 })).toBe("Sayfa 3");
     expect(placeLabel({ kind: "paragraph", number: 9 })).toBe("Paragraf 9");
     expect(placeLabel({ kind: "slide", number: 4 })).toBe("Slayt 4");
+    expect(placeLabel({ kind: "slideNotes", number: 4 })).toBe("Slayt 4, notlar");
   });
   it("tablo satırında varsa sayfa adını da yazar", () => {
     expect(placeLabel({ kind: "row", sheet: "Sayfa1", number: 42 })).toBe("Sayfa1, satır 42");

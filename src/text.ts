@@ -47,6 +47,8 @@ export function placeLabel(place: Place): string {
       return `Paragraf ${place.number}`;
     case "slide":
       return `Slayt ${place.number}`;
+    case "slideNotes":
+      return `Slayt ${place.number}, notlar`;
     case "row":
       return place.sheet === null ? `Satır ${place.number}` : `${place.sheet}, satır ${place.number}`;
     case "section":
@@ -122,7 +124,7 @@ export function updateMessage(update: UpdateState): string {
   }
 }
 
-export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF" };
+export const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF", pptx: "PowerPoint" };
 
 const sameYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long" });
 const otherYear = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
@@ -149,7 +151,7 @@ export const REASON_HELP: Record<UnreadableReason, string> = {
 // Uzantıdan belge türü; okunamayanlar listesinde tür ayrıca gelmez.
 export function kindOf(name: string): DocKind {
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  return extension === "pdf" || extension === "udf" ? extension : "docx";
+  return extension === "pdf" || extension === "udf" || extension === "pptx" ? extension : "docx";
 }
 
 // "Bu klasörlerde 340 .doc, 120 .xlsx ve 45 .msg dosyası var; bunlar henüz aranmıyor."
