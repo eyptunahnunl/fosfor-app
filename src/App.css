@@ -129,6 +129,15 @@ button:disabled { opacity: 0.55; cursor: default; }
 .opened > p { margin-top: 10px; }
 .opened li { margin-top: 14px; }
 .opened li p { font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
+/* Kopyalama düğmeleri yalnızca üzerinde durulan cümlede görünür; yeri hep ayrılmıştır. */
+.opened li { scroll-margin: 28px; }
+.source { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: 28px; font-size: 13px; }
+.copy { padding: 4px 0; opacity: 0; transition: opacity 160ms; }
+[data-current] .copy { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.copied { display: flex; align-items: center; gap: 5px; animation: in 200ms var(--ease); }
+.copied .icon { width: 16px; height: 16px; stroke-width: 2.2; color: var(--blue); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .opened > .text { margin-top: 12px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 18px; }
 .hint { margin-left: auto; }

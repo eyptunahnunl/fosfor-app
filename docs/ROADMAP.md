@@ -77,7 +77,7 @@ Belge biçimleri
 
 Alıntı kopyalama
 - [ ] Parçaya kesilmemiş cümleyi ve paragrafı ekle (#79)
-- [ ] Cümleyi veya paragrafı kaynağıyla panoya kopyala (#80)
+- [x] Cümleyi veya paragrafı kaynağıyla panoya kopyala (#80)
 
 Yayın
 - [ ] 1.0.0'ı yayımla (#72)

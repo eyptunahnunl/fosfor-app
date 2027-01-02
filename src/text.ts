@@ -4,6 +4,7 @@ import type {
   DocKind,
   Highlight,
   Place,
+  PreviewSnippet,
   ScanStatus,
   UnreadableReason,
   UnsupportedCount,
@@ -56,6 +57,46 @@ export function placeLabel(place: Place): string {
     case "none":
       return "";
   }
+}
+
+// Alıntının kaynak parantezindeki yer. Paragraf numarası programın kendi sayımıdır,
+// Word'de görünmediği için yazılmaz.
+function quotePlace(place: Place): string {
+  switch (place.kind) {
+    case "page":
+      return `s. ${place.number}`;
+    case "slide":
+      return `slayt ${place.number}`;
+    case "slideNotes":
+      return `slayt ${place.number}, notlar`;
+    case "row":
+      return place.sheet === null ? `satır ${place.number}` : `${place.sheet}, satır ${place.number}`;
+    case "section":
+      return place.name;
+    case "paragraph":
+    case "none":
+      return "";
+  }
+}
+
+export type QuoteUnit = "sentence" | "paragraph";
+
+// Panoya yazılan alıntı: “Cümle.” (Dosya adı.pdf, s. 3)
+// Boşluklar dışında belgenin metnine dokunulmaz; içindeki tırnaklar da olduğu gibi kalır.
+export function quoteText(snippet: PreviewSnippet, unit: QuoteUnit, name: string): string {
+  const text = unit === "paragraph" ? (snippet.paragraphText ?? snippet.sentence) : snippet.sentence;
+  const source = [name, quotePlace(snippet.place)].filter(Boolean).join(", ");
+  return `“${text.replace(/\s+/g, " ").trim()}” (${source})`;
+}
+
+// Paragraf tek cümleyse ikinci düğme aynı metni kopyalardı.
+export const hasParagraph = ({ sentence, paragraphText }: PreviewSnippet): boolean =>
+  paragraphText !== null && paragraphText !== sentence;
+
+// Kopyalama onayı. Taramadan okunmuş metin uyarısı yalnızca ekrandadır, panoya girmez.
+export function copiedMessage(unit: QuoteUnit, scanned: boolean): string {
+  const done = unit === "paragraph" ? "Paragraf kopyalandı" : "Cümle kopyalandı";
+  return scanned ? `${done}. Taramadan okundu, aslıyla karşılaştırın` : done;
 }
 
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.

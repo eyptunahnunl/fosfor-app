@@ -31,6 +31,7 @@ Wix Madefor Text (değişken, 400–800), `src/fonts/` içinde gömülü; intern
 
 - **Arama, başlangıç:** ortada büyük arama kutusu ve "Hangi kelimeyi arıyorsunuz?". Altında son aramalar, son açılan belgeler ve dizin özeti; hiç geçmiş yoksa üç arama ipucu. Verisi olmayan bölüm gösterilmez.
 - **Arama, sonuçlar:** kutu yukarı kayar. Sonuçlar tek sütundur; seçilen belge listede olduğu yerde açılır, cümleler ve eylemler orada görünür. Ayrı önizleme paneli ve tür süzgeci yoktur.
+- **Alıntı kopyalama:** **Kopyala** ve **Paragrafı kopyala** cümlenin konum satırında durur ve yalnızca üzerinde durulan cümlede görünür: önce ilk cümle, sonra farenin veya Tab odağının geldiği cümle. Paragraf tek cümleyse ve PDF'te ikinci düğme yoktur. Onay ve hata aynı satırda yazar; onay 2,5 saniye kalır, taramadan okunan belgede "aslıyla karşılaştırın" uyarısıyla 6 saniye. Kopyalanan metin düz ve tek satırdır: `“Cümle.” (Cevap dilekçesi.pdf, s. 2)`. Paragraf numarası ve dosya yolu yazılmaz.
 - **Ayarlar** sağ üstteki tek simgedir. **Okunamayanlar**'a dizin özetinden, sonuçsuz aramadan veya Ayarlar'dan gidilir; dosyalar nedenine göre, ne yapılabileceğiyle birlikte gruplanır.
 - En küçük pencere 900 × 560'tır. İçerik sütunu en çok 720 px'tir.
 - Yeni sürüm, sonuçların üstünü örtmemek için yalnızca başlangıç görünümünde duyurulur.
@@ -44,7 +45,7 @@ Wix Madefor Text (değişken, 400–800), `src/fonts/` içinde gömülü; intern
 
 ## Erişilebilirlik
 
-- Her şey klavyeyle yapılır: ↑ ↓ ve Enter sonuçlarda, Esc aramayı temizler veya geri döner, Ctrl+F / ⌘F arama kutusuna gider.
+- Her şey klavyeyle yapılır: ↑ ↓ ve Enter sonuçlarda, Esc aramayı temizler veya geri döner, Ctrl+F / ⌘F arama kutusuna gider, metin seçili değilken Ctrl+C / ⌘C üzerinde durulan cümleyi kopyalar.
 - Odak her zaman görünür (`:focus-visible`).
 - Yalnızca simge taşıyan düğmenin adı vardır (`aria-label`). Simgeler süslemedir.
 - Belge metni her zaman düz metin olarak basılır (`Marked.tsx`).
