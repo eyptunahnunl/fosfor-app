@@ -7,6 +7,7 @@ import {
   moveSelection,
   percentOf,
   placeLabel,
+  quoteText,
   scanMessage,
   splitHighlights,
   unsupportedMessage,
@@ -57,6 +58,28 @@ describe("placeLabel", () => {
   it("bölümün adını yazar, yer yoksa boş kalır", () => {
     expect(placeLabel({ kind: "section", name: "Ek" })).toBe("Ek");
     expect(placeLabel({ kind: "none" })).toBe("");
+  });
+});
+
+describe("quoteText", () => {
+  it("cümleyi ve kaynağını tek satırda yazar", () => {
+    expect(quoteText("Talep zamanaşımına uğramıştır.", "Cevap dilekçesi.pdf", { kind: "page", number: 2 })).toBe(
+      "“Talep zamanaşımına uğramıştır.” (Cevap dilekçesi.pdf, s. 2)",
+    );
+  });
+  it("yeri belge türüne göre yazar, paragraf numarasını yazmaz", () => {
+    const source = (...args: [string, Parameters<typeof quoteText>[2]]) => quoteText("a", ...args).slice(4);
+    expect(source("Zabıt.udf", { kind: "paragraph", number: 9 })).toBe("(Zabıt.udf)");
+    expect(source("Sunum.pptx", { kind: "slide", number: 4 })).toBe("(Sunum.pptx, slayt 4)");
+    expect(source("Liste.xlsx", { kind: "row", sheet: "Sayfa1", number: 42 })).toBe("(Liste.xlsx, Sayfa1, satır 42)");
+    expect(source("Liste.csv", { kind: "row", sheet: null, number: 42 })).toBe("(Liste.csv, satır 42)");
+    expect(source("Not.docx", { kind: "section", name: "Ek" })).toBe("(Not.docx, Ek)");
+    expect(source("Not.docx", { kind: "none" })).toBe("(Not.docx)");
+  });
+  it("boşlukları teke indirir, iç tırnaklara dokunmaz", () => {
+    expect(quoteText(" Tanık\n\t“görmedim”  dedi. ", "Zabıt.udf", { kind: "none" })).toBe(
+      "“Tanık “görmedim” dedi.” (Zabıt.udf)",
+    );
   });
 });
 

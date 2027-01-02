@@ -4,6 +4,8 @@ import { dayLabel, folderLabel, KIND_NAMES, placeLabel } from "./text";
 import { rowId, Search } from "./useSearch";
 import { useGlide } from "./useGlide";
 import FileIcon from "./FileIcon";
+import { COPY_KEY, useQuote } from "./useQuote";
+import { CheckIcon } from "./icons";
 import Marked from "./Marked";
 
 // Seçilen belge listede olduğu yerde açılır. Açılan bölümde düğme olduğu için liste
@@ -86,6 +88,7 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
 
   // Eski sorgunun cümleleri yenisinin altında görünmesin.
   const snippets = all?.query === query ? all.snippets : hit.snippets;
+  const quote = useQuote(hit, snippets, search);
   const shown = hit.snippets.reduce((sum, s) => sum + s.highlights.length, 0);
 
   return (
@@ -98,13 +101,34 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
       ) : (
         <ol>
           {snippets.map((snippet, i) => (
-            <li key={i}>
+            <li key={i} {...quote.sentence(i)}>
               <p><Marked {...snippet} /></p>
-              <span className="where">{placeLabel(snippet.place)}</span>
+              <div className="source">
+                <span className="where" id={`where-${i}`}>{placeLabel(snippet.place)}</span>
+                <button type="button" className="text copy" aria-describedby={`where-${i}`} {...quote.button(i, "sentence")}>
+                  Kopyala
+                </button>
+                {snippet.paragraphText !== null && snippet.paragraphText !== snippet.sentence && (
+                  <button type="button" className="text copy" aria-describedby={`where-${i}`} {...quote.button(i, "paragraph")}>
+                    Paragrafı kopyala
+                  </button>
+                )}
+                {quote.done?.index === i && (
+                  // Duyuruyu aşağıdaki "status" yapar; burası yalnızca görünür.
+                  <span key={quote.done.turn} className="copied" aria-hidden="true">
+                    <CheckIcon />
+                    {quote.done.message}
+                  </span>
+                )}
+                {quote.error?.index === i && <span className="error" role="alert">{quote.error.message}</span>}
+              </div>
             </li>
           ))}
         </ol>
       )}
+      <span className="unseen" role="status">
+        {quote.done && <span key={quote.done.turn}>{quote.done.message}</span>}
+      </span>
       {!wanted && hit.matchCount > shown && (
         <button type="button" className="text" onClick={() => setWanted(true)}>
           {hit.matchCount.toLocaleString("tr-TR")} eşleşmenin hepsini göster
@@ -114,7 +138,7 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
       <div className="actions">
         <button type="button" className="primary" onClick={() => search.open(hit.fileId)}>Belgeyi aç</button>
         <button type="button" className="text" onClick={() => search.reveal(hit.path)}>Klasörde göster</button>
-        <span className="hint" aria-hidden="true">Enter açar, ↑ ↓ gezinir</span>
+        <span className="hint" aria-hidden="true">Enter açar, {!hit.nameOnly && `${COPY_KEY} kopyalar, `}↑ ↓ gezinir</span>
       </div>
     </div>
   );

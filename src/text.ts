@@ -56,6 +56,31 @@ export function placeLabel(place: Place): string {
   }
 }
 
+// Alıntının kaynak parantezindeki yer. Paragraf numarası programın kendi sayımıdır,
+// Word'de görünmediği için yazılmaz.
+function quotePlace(place: Place): string {
+  switch (place.kind) {
+    case "page":
+      return `s. ${place.number}`;
+    case "slide":
+      return `slayt ${place.number}`;
+    case "row":
+      return place.sheet === null ? `satır ${place.number}` : `${place.sheet}, satır ${place.number}`;
+    case "section":
+      return place.name;
+    case "paragraph":
+    case "none":
+      return "";
+  }
+}
+
+// Panoya yazılan alıntı: “Cümle.” (Dosya adı.pdf, s. 3)
+// Boşluklar dışında belgenin metnine dokunulmaz; içindeki tırnaklar da olduğu gibi kalır.
+export function quoteText(text: string, name: string, place: Place): string {
+  const source = [name, quotePlace(place)].filter(Boolean).join(", ");
+  return `“${text.replace(/\s+/g, " ").trim()}” (${source})`;
+}
+
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.
 export function moveSelection(index: number, delta: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index + delta));
