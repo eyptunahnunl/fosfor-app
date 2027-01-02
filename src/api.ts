@@ -28,6 +28,9 @@ export interface Snippet {
   text: string;
   highlights: Highlight[];
   place: Place;
+  sentence: string; // kesilmemiş cümle; ekrandaki text uzun cümlede kısadır (#79)
+  paragraphText: string | null; // docx ve UDF'te bütün paragraf (#79)
+  scanned?: boolean; // metin taramadan (OCR) okundu, harf hatası olabilir (#70)
 }
 
 export interface SearchHit {
@@ -133,7 +136,8 @@ interface FakeDoc {
   path: string;
   kind: DocKind;
   modifiedMs: number;
-  parts: [number, string][]; // [sayfa veya paragraf numarası, cümle]
+  parts: [number, string, string?][]; // [sayfa veya paragraf numarası, cümle, cümleden uzunsa paragraf]
+  scanned?: boolean;
 }
 
 const day = (month: number, date: number) => Date.UTC(2026, month - 1, date, 9);
@@ -145,7 +149,7 @@ const FAKE_DOCS: FakeDoc[] = [
     kind: "docx",
     modifiedMs: day(12, 18),
     parts: [
-      [4, "Müvekkilin iş sözleşmesi haklı bir neden gösterilmeden feshedilmiş, kıdem tazminatı ve ihbar tazminatı ödenmemiştir."],
+      [4, "Müvekkilin iş sözleşmesi haklı bir neden gösterilmeden feshedilmiş, kıdem tazminatı ve ihbar tazminatı ödenmemiştir.", "Müvekkil, davalı işyerinde depo sorumlusu olarak çalışmıştır. Müvekkilin iş sözleşmesi haklı bir neden gösterilmeden feshedilmiş, kıdem tazminatı ve ihbar tazminatı ödenmemiştir. Son aya ait ücreti de eksik yatırılmıştır."],
       [9, "Hizmet süresi sekiz yılı aştığından hesaplanacak tazminatın son giydirilmiş brüt ücret üzerinden belirlenmesi gerekir."],
       [15, "Açıklanan nedenlerle tazminat alacağının fesih tarihinden itibaren işleyecek faiziyle birlikte tahsiline karar verilmesini talep ederiz."],
     ],
@@ -164,6 +168,7 @@ const FAKE_DOCS: FakeDoc[] = [
     modifiedMs: day(12, 2),
     parts: [
       [3, "Dosyaya sunulan ücret bordroları incelenmiş, tazminata esas ücret iki ayrı seçenek üzerinden hesaplanmıştır."],
+      [5, "Davacının son brüt ücretine, süreklilik gösterdiği anlaşılan yemek ve yol yardımları ile yılda iki kez ödenen ikramiyenin bir aya düşen tutarı eklenmiş, böylece bulunan giydirilmiş brüt ücret tazminat hesabına esas alınmış, işyerinde geçen sürenin belirlenmesinde ise işe giriş bildirgesi, hizmet dökümü ve tarafların imzasını taşıyan izin formları birlikte değerlendirilmiştir."],
       [7, "Fazla mesai alacağı, tanık beyanları ve işyeri giriş kayıtları birlikte değerlendirilerek belirlenmiştir."],
     ],
   },
@@ -200,7 +205,7 @@ const FAKE_DOCS: FakeDoc[] = [
     kind: "docx",
     modifiedMs: day(12, 28),
     parts: [
-      [2, "Bilirkişi raporu doğrultusunda kıdem tazminatı talebimizi artırıyor, eksik harcı süresinde tamamlıyoruz."],
+      [2, "Bilirkişi raporu doğrultusunda kıdem tazminatı talebimizi artırıyor, eksik harcı süresinde tamamlıyoruz.", "Bilirkişi raporu doğrultusunda kıdem tazminatı talebimizi artırıyor, eksik harcı süresinde tamamlıyoruz. Dava dilekçemizdeki öteki taleplerimiz aynen geçerlidir."],
       [5, "Artırılan tazminat miktarına fesih tarihinden itibaren en yüksek mevduat faizi uygulanmalıdır."],
     ],
   },
@@ -224,7 +229,7 @@ const FAKE_DOCS: FakeDoc[] = [
     kind: "udf",
     modifiedMs: day(12, 15),
     parts: [
-      [7, "İlk derece mahkemesi tazminat hesabında giydirilmiş ücreti değil çıplak ücreti esas almıştır."],
+      [7, "İlk derece mahkemesi tazminat hesabında giydirilmiş ücreti değil çıplak ücreti esas almıştır.", "İlk derece mahkemesi tazminat hesabında giydirilmiş ücreti değil çıplak ücreti esas almıştır. Oysa yemek ve yol yardımının düzenli ödendiği bordrolarla sabittir."],
       [12, "Zamanaşımı itirazımız gerekçede tartışılmamış, karar bu yönüyle eksik incelemeye dayanmıştır."],
     ],
   },
@@ -281,6 +286,7 @@ const FAKE_DOCS: FakeDoc[] = [
     path: "/home/ornek/İndirilenler/Arabuluculuk son tutanağı.pdf",
     kind: "pdf",
     modifiedMs: day(11, 3),
+    scanned: true,
     parts: [
       [1, "Taraflar kıdem tazminatı, ihbar tazminatı ve yıllık izin ücreti konusunda anlaşamamıştır."],
     ],
@@ -316,20 +322,34 @@ function findHighlights(text: string, words: string[]): Highlight[] {
   return found;
 }
 
+// Rust gibi, 300 karakterden uzun cümleyi eşleşmenin çevresinden keser.
+function shorten(sentence: string, match: number): string {
+  if (sentence.length <= 300) return sentence;
+  const start = Math.max(0, Math.min(match - 150, sentence.length - 300));
+  const end = start + 300;
+  return `${start > 0 ? "…" : ""}${sentence.slice(start, end)}${end < sentence.length ? "…" : ""}`;
+}
+
 function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
   return doc.parts
-    .map(([number, text]): Snippet => ({
-      text,
-      highlights: findHighlights(text, words),
-      place: { kind: doc.kind === "pdf" ? "page" : "paragraph", number },
-    }))
+    .map(([number, sentence, paragraph]): Snippet => {
+      const text = shorten(sentence, findHighlights(sentence, words)[0]?.start ?? 0);
+      return {
+        text,
+        highlights: findHighlights(text, words),
+        place: { kind: doc.kind === "pdf" ? "page" : "paragraph", number },
+        sentence,
+        paragraphText: doc.kind === "pdf" ? null : (paragraph ?? sentence),
+        scanned: doc.scanned ?? false,
+      };
+    })
     .filter((s) => s.highlights.length > 0);
 }
 
 const queryWords = (query: string): string[] => fold(query).match(/[a-z0-9]+/g) ?? [];
 
 // Tarayıcıda ilk açılışı görmek için adrese ?ilk, son arama ve belgelerin boş halini
-// görmek için ?yeni ekleyin.
+// görmek için ?yeni, kopyalama hatasını görmek için ?panohata ekleyin.
 const address = typeof location === "undefined" ? "" : location.search;
 const firstRun = address.includes("ilk");
 const noHistory = firstRun || address.includes("yeni");
@@ -562,6 +582,17 @@ export async function revealFile(path: string): Promise<void> {
   } catch {
     // Eklentinin hata metni İngilizcedir.
     throw "Dosya klasöründe gösterilemedi. Taşınmış veya silinmiş olabilir.";
+  }
+}
+
+// Panoya düz metin yazar. Pano hiçbir zaman okunmaz.
+export async function copyText(text: string): Promise<void> {
+  try {
+    if (USE_FAKE && address.includes("panohata")) throw new Error();
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Tarayıcının hata metni İngilizcedir.
+    throw "Kopyalanamadı. Metni fareyle seçip kopyalayabilirsiniz.";
   }
 }
 
