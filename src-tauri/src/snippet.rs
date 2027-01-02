@@ -14,6 +14,8 @@ use crate::normalize::{Term, is_combining_mark, normalize};
 const MAX_CHARS: usize = 300;
 /// Cümle kısaltılınca eşleşmeden önce bırakılan karakter sayısı.
 const CONTEXT_CHARS: usize = 80;
+/// Kopyalanacak cümle ve paragrafın üst sınırı. Aşılırsa kesilen uca `…` konur.
+const MAX_QUOTE_CHARS: usize = 5000;
 
 /// `start` ve `end`, `Snippet::text` içinde UTF-16 birimi cinsindendir; JavaScript
 /// metinleri böyle sayar.
@@ -30,6 +32,19 @@ pub struct Snippet {
     pub place: Place,
     /// Metin OCR ile okundu; harf hatası olabilir.
     pub scanned: bool,
+}
+
+/// `preview` yanıtındaki parça: ekrandaki kısa metne ek olarak kopyalanacak metinler.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewSnippet {
+    /// `flatten`: `snippet`in alanları JSON'da ayrı nesne olmadan bu nesneye yazılır.
+    #[serde(flatten)]
+    pub snippet: Snippet,
+    /// Kesilmemiş cümle, boşlukları sadeleştirilmiş.
+    pub sentence: String,
+    /// Paragrafın tamamı; yalnızca paragraflı belgelerde (docx, UDF).
+    pub paragraph_text: Option<String>,
 }
 
 /// Terimlerin metinde geçtiği yerler, baştan sona ve çakışmadan. Ön ek eşleşmesinde
@@ -122,6 +137,62 @@ pub fn snippets(
     scanned: bool,
     limit: usize,
 ) -> Vec<Snippet> {
+    cut(page, matches, scanned, limit)
+        .into_iter()
+        .map(|(snippet, _)| snippet)
+        .collect()
+}
+
+/// `snippets` ile aynı parçalar, kopyalanacak cümle ve paragrafla.
+pub fn preview_snippets(
+    page: &Page,
+    matches: &[Range<usize>],
+    scanned: bool,
+    limit: usize,
+) -> Vec<PreviewSnippet> {
+    let text = page.text.as_str();
+    cut(page, matches, scanned, limit)
+        .into_iter()
+        .map(|(snippet, first)| {
+            // Ekrandaki sınırdan bağımsız: bir karakter fazlasına bakmak, sığmayanı belli eder.
+            let sentence = sentence_bounds(text, &first, 0, MAX_QUOTE_CHARS + 1);
+            let is_paragraph = matches!(page.place, Place::Paragraph { .. });
+            PreviewSnippet {
+                snippet,
+                sentence: quote(text, sentence, &first),
+                paragraph_text: is_paragraph.then(|| quote(text, 0..text.len(), &first)),
+            }
+        })
+        .collect()
+}
+
+/// `range` aralığının alıntı metni: tek satır, art arda boşluk yok. Sınırdan uzunsa
+/// eşleşmeyi içeren bölümü alınır.
+fn quote(text: &str, range: Range<usize>, found: &Range<usize>) -> String {
+    let (start, end) = if text[range.clone()].chars().count() > MAX_QUOTE_CHARS {
+        window(
+            text,
+            range.clone(),
+            found,
+            MAX_QUOTE_CHARS,
+            MAX_QUOTE_CHARS / 2,
+        )
+    } else {
+        (range.start, range.end)
+    };
+    let words: Vec<&str> = text[start..end].split_whitespace().collect();
+    let before = if start > range.start { "…" } else { "" };
+    let after = if end < range.end { "…" } else { "" };
+    format!("{before}{}{after}", words.join(" "))
+}
+
+/// Parçalar ve her birinin ilk eşleşmesinin yeri.
+fn cut(
+    page: &Page,
+    matches: &[Range<usize>],
+    scanned: bool,
+    limit: usize,
+) -> Vec<(Snippet, Range<usize>)> {
     let text = page.text.as_str();
     let mut result = Vec::new();
     let mut rest = matches;
@@ -136,7 +207,7 @@ pub fn snippets(
         let fitting = rest.iter().take_while(|m| m.end <= range.end).count();
         let (inside, after) = rest.split_at(fitting.max(1));
 
-        result.push(Snippet {
+        let snippet = Snippet {
             // PDF'te satır sonları cümlenin ortasına düşer. Bir karakter yerine bir
             // karakter konduğu için vurgu konumları kaymaz.
             text: text[range.clone()].replace(['\n', '\r', '\t'], " "),
@@ -149,7 +220,8 @@ pub fn snippets(
                 .collect(),
             place: page.place.clone(),
             scanned,
-        });
+        };
+        result.push((snippet, first.clone()));
         previous_end = range.end;
         rest = after;
     }
@@ -160,45 +232,54 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// Eşleşmenin içinde geçtiği cümle. `floor` öncesine gitmez: orası önceki parçadadır.
+/// Eşleşmenin içinde geçtiği cümle, ekrana sığacak kadarı.
 fn sentence_around(text: &str, found: &Range<usize>, floor: usize) -> Range<usize> {
-    // Eşleşmeden geriye ve ileriye, en çok MAX_CHARS karakter bakılır.
+    let mut range = sentence_bounds(text, found, floor, MAX_CHARS);
+    if text[range.clone()].chars().count() > MAX_CHARS {
+        let (start, end) = window(text, range, found, MAX_CHARS, CONTEXT_CHARS);
+        range = start..end;
+    }
+
+    // Baştaki ve sondaki boşluklar atılır; eşleşmenin kendisi boşlukla başlamaz, bitmez.
+    let sentence = &text[range.clone()];
+    let start = range.start + sentence.len() - sentence.trim_start().len();
+    let end = range.end - (sentence.len() - sentence.trim_end().len());
+    start..end
+}
+
+/// Cümlenin sınırları; eşleşmeden geriye ve ileriye en çok `reach` karakter bakılır.
+/// `floor` öncesine gitmez: orası önceki parçadadır.
+fn sentence_bounds(text: &str, found: &Range<usize>, floor: usize, reach: usize) -> Range<usize> {
     let mut start = found.start;
-    for (i, _) in text[floor..found.start]
-        .char_indices()
-        .rev()
-        .take(MAX_CHARS)
-    {
+    for (i, _) in text[floor..found.start].char_indices().rev().take(reach) {
         if is_sentence_break(text, floor + i) {
             break;
         }
         start = floor + i;
     }
     let mut end = found.end;
-    for (i, c) in text[found.end..].char_indices().take(MAX_CHARS) {
+    for (i, c) in text[found.end..].char_indices().take(reach) {
         if is_sentence_break(text, found.end + i) {
             break;
         }
         end = found.end + i + c.len_utf8();
     }
-
-    if text[start..end].chars().count() > MAX_CHARS {
-        (start, end) = window(text, start..end, found);
-    }
-
-    // Baştaki ve sondaki boşluklar atılır; eşleşmenin kendisi boşlukla başlamaz, bitmez.
-    let sentence = &text[start..end];
-    start += sentence.len() - sentence.trim_start().len();
-    end -= sentence.len() - sentence.trim_end().len();
     start..end
 }
 
-/// Uzun cümleden, eşleşmeyi içeren MAX_CHARS karakterlik bir pencere keser.
-fn window(text: &str, sentence: Range<usize>, found: &Range<usize>) -> (usize, usize) {
+/// Uzun metinden, eşleşmeyi içeren `size` karakterlik bir pencere keser; eşleşmeden önce
+/// en çok `context` karakter bırakır.
+fn window(
+    text: &str,
+    sentence: Range<usize>,
+    found: &Range<usize>,
+    size: usize,
+    context: usize,
+) -> (usize, usize) {
     let mut start = text[sentence.start..found.start]
         .char_indices()
         .rev()
-        .take(CONTEXT_CHARS)
+        .take(context)
         .last()
         .map_or(found.start, |(i, _)| sentence.start + i);
     // Pencere kelimenin ortasından başlamasın.
@@ -210,7 +291,7 @@ fn window(text: &str, sentence: Range<usize>, found: &Range<usize>) -> (usize, u
 
     let mut end = text[start..sentence.end]
         .char_indices()
-        .nth(MAX_CHARS)
+        .nth(size)
         .map_or(sentence.end, |(i, _)| start + i);
     // Kelimenin ortasında da bitmesin.
     if end < sentence.end
@@ -365,5 +446,77 @@ mod tests {
         assert!(found[0].text.chars().count() <= MAX_CHARS);
         assert_eq!(highlighted(&found[0]), [found[0].text.clone()]);
         assert_eq!(highlighted(&found[1]), ["kira"]);
+    }
+
+    fn preview(text: &str, query: &str) -> Vec<PreviewSnippet> {
+        let matches = find_matches(text, &parse_query(query));
+        preview_snippets(&page(text), &matches, false, usize::MAX)
+    }
+
+    #[test]
+    fn a_long_sentence_is_cut_on_screen_but_whole_in_the_quote() {
+        let filler = "ve davacının talebi ".repeat(40);
+        let long = format!("Mahkeme {filler}kira {filler}reddine karar verdi.");
+        let text = format!("Önceki cümle burada. {long} Sonraki cümle burada.");
+        let found = preview(&text, "kira");
+        assert!(found[0].snippet.text.chars().count() <= MAX_CHARS);
+        assert_eq!(found[0].sentence, long);
+        assert_eq!(found[0].paragraph_text.as_deref(), Some(text.as_str()));
+        // Ekrandaki parça `search` ile aynıdır.
+        assert_eq!(found[0].snippet, run(&text, "kira")[0]);
+    }
+
+    #[test]
+    fn quote_is_a_single_line_and_a_pdf_page_has_no_paragraph() {
+        // OCR ve PDF metni: satır sonları, art arda boşluklar, tab.
+        let text = "Birinci cümle.\r\nKiracının  borcu\n\n\tkira   bedelidir. \nSon.";
+        let mut pdf = page(text);
+        pdf.place = Place::Page { number: 2 };
+        let matches = find_matches(text, &parse_query("kira"));
+        let found = preview_snippets(&pdf, &matches, true, usize::MAX);
+        assert_eq!(found[0].sentence, "Kiracının borcu kira bedelidir.");
+        // Taramadan okunma bilgisi cümleyle birlikte taşınır.
+        assert!(found[0].snippet.scanned);
+        assert_eq!(found[0].paragraph_text, None);
+        assert_eq!(
+            preview(text, "kira")[0].paragraph_text.as_deref(),
+            Some("Birinci cümle. Kiracının borcu kira bedelidir. Son.")
+        );
+    }
+
+    #[test]
+    fn a_quote_over_the_limit_is_cut_and_marked() {
+        let filler = "şöyle böyle ".repeat(1000);
+        let quoted = |text: &str| preview(text, "kira").remove(0);
+
+        // Eşleşme başta: yalnızca son kesilir.
+        let found = quoted(&format!("Kira {filler}"));
+        assert!(found.sentence.starts_with("Kira şöyle") && found.sentence.ends_with('…'));
+        assert!(found.sentence.chars().count() <= MAX_QUOTE_CHARS + 1);
+        assert_eq!(found.paragraph_text, Some(found.sentence.clone()));
+
+        // Eşleşme ortada ve sonda: kesilen her uç işaretlenir, eşleşme içeride kalır.
+        for (text, ends_cut) in [
+            (format!("{filler}kira {filler}"), true),
+            (format!("{filler}kira."), false),
+        ] {
+            let found = quoted(&text);
+            for quote in [&found.sentence, found.paragraph_text.as_ref().unwrap()] {
+                assert!(quote.starts_with('…') && quote.contains("kira"));
+                assert_eq!(quote.ends_with('…'), ends_cut);
+                assert!(quote.chars().count() <= MAX_QUOTE_CHARS + 2);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_json_matches_the_contract() {
+        let json = serde_json::to_value(&preview("Kira ödendi.", "kira")[0]).unwrap();
+        assert_eq!(json["text"], "Kira ödendi.");
+        assert_eq!(json["scanned"], false);
+        assert_eq!(json["sentence"], "Kira ödendi.");
+        assert_eq!(json["paragraphText"], "Kira ödendi.");
+        assert_eq!(json["place"]["kind"], "paragraph");
+        assert_eq!(json["highlights"][0]["end"], 4);
     }
 }

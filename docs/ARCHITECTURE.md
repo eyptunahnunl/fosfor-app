@@ -137,6 +137,14 @@ interface Snippet {
   scanned: boolean;         // metin taramadan (OCR) okundu, harf hatası olabilir
 }
 
+// Yalnızca `preview` döndürür; `search` yanıtı her tuşta geldiği için küçük tutulur.
+interface PreviewSnippet extends Snippet {
+  sentence: string;             // kesilmemiş cümle
+  paragraphText: string | null; // paragrafın tamamı; yalnızca docx ve udf
+}
+// İkisi de tek satırdır (art arda boşluklar teke iner) ve en çok 5.000 karakterdir.
+// Sığmayan metin eşleşmenin çevresinden alınır, kesilen uca "…" konur.
+
 interface SearchHit {
   fileId: number;
   path: string;
@@ -209,7 +217,7 @@ interface UnsupportedCount {
 | Komut | Parametre | Dönüş |
 | --- | --- | --- |
 | `search` | `query: string, kind: DocKind \| null, limit: number` | `SearchResult` |
-| `preview` | `fileId: number, query: string` | `Snippet[]` (belgedeki tüm eşleşmeler, en fazla 500 parça) |
+| `preview` | `fileId: number, query: string` | `PreviewSnippet[]` (belgedeki tüm eşleşmeler, en fazla 500 parça) |
 | `open_file` | `fileId: number` | `void` |
 | `list_folders` | | `Folder[]` |
 | `add_folder` | `path: string` | `Folder` |
