@@ -64,8 +64,7 @@ impl Ocr {
     fn read_image(&self, image: PageImage) -> Result<String, OcrError> {
         let mut command = Command::new(self.dir.join(PROGRAM));
         command
-            // Tesseract, Windows'ta Türkçe harf içeren yolları açamaz ("C:\Users\Şule").
-            // Klasörün içinde çalıştırılıp "." verilince yol hiç geçmez.
+            // Dil verisi programın yanındadır; "." çalışma klasörü demektir.
             .current_dir(&self.dir)
             .args(["stdin", "stdout", "--tessdata-dir", ".", "-l", "tur"])
             // 3: sayfa düzenini Tesseract bulur; yazı tek sütun olmak zorunda değildir.

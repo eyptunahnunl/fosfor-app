@@ -83,6 +83,18 @@ async function cmakeBul() {
   return join(gecici, `cmake-4.5.2-${ad.replace(/\.(tar\.gz|zip)$/, "")}`, yol);
 }
 
+// Windows'ta program dosya yollarını UTF-8 olarak işlesin (Windows 10 1903 ve sonrası).
+// Yoksa Tesseract, dil verisini "C:\\Users\\Şule" gibi bir klasörde bulamayabilir.
+const UTF8_BILDIRIMI = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <application>
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+`;
+
 // Tek mimari için derler ve çıkan programın yolunu döner.
 function derle(cmake, mimari) {
   const kur = join(gecici, `kur-${mimari}`);
@@ -105,6 +117,10 @@ function derle(cmake, mimari) {
   } else if (process.platform === "win32") {
     // C++ çalışma kütüphanesi programın içine girer; kullanıcıdan kurulum istenmez.
     ortak.push("-DCMAKE_POLICY_DEFAULT_CMP0091=NEW", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
+    // cmake ters eğik çizgiyi kaçış işareti sayar.
+    const bildirim = join(gecici, "utf8.manifest").replaceAll("\\", "/");
+    writeFileSync(bildirim, UTF8_BILDIRIMI);
+    ortak.push(`-DCMAKE_EXE_LINKER_FLAGS=/MANIFEST:EMBED /MANIFESTINPUT:"${bildirim}"`);
   } else {
     ortak.push("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc");
   }
