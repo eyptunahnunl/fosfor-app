@@ -1,67 +1,121 @@
-import { KeyboardEvent } from "react";
-import { DocKind, SearchHit } from "./api";
-import { dateLabel, folderLabel } from "./text";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { preview, SearchHit, Snippet } from "./api";
+import { dayLabel, folderLabel, KIND_NAMES, whereLabel } from "./text";
+import { rowId, Search } from "./useSearch";
+import { useGlide } from "./useGlide";
+import FileIcon from "./FileIcon";
+import Marked from "./Marked";
 
-export const optionId = (fileId: number) => `result-${fileId}`;
+// Seçilen belge listede olduğu yerde açılır. Açılan bölümde düğme olduğu için liste
+// "listbox" değil "grid"dir.
+function ResultList({ search }: { search: Search }) {
+  const { hits, selected, select, open, handleKeys } = search;
+  const rows = useRef<HTMLUListElement>(null);
+  const selectedId = selected?.fileId ?? null;
+  useGlide(rows, [selectedId, hits]);
 
-const LETTERS: Record<DocKind, string> = { docx: "W", pdf: "P", udf: "U" };
-const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF" };
+  useLayoutEffect(() => {
+    if (selectedId !== null) document.getElementById(rowId(selectedId))?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
-interface Props {
-  hits: SearchHit[];
-  selectedId: number | null;
-  onSelect: (fileId: number) => void;
-  onOpen: (fileId: number) => void;
-  onKeyDown: (event: KeyboardEvent) => void;
+  return (
+    <ul
+      id="results"
+      ref={rows}
+      role="grid"
+      aria-label="Bulunan belgeler"
+      aria-activedescendant={selectedId === null ? undefined : rowId(selectedId)}
+      tabIndex={0}
+      onKeyDown={(e) => e.target === e.currentTarget && handleKeys(e)}
+    >
+      {hits.map((hit) => (
+        <li
+          key={hit.fileId}
+          id={rowId(hit.fileId)}
+          data-row
+          role="row"
+          aria-selected={hit.fileId === selectedId}
+          onClick={() => select(hit.fileId)}
+          onDoubleClick={() => open(hit.fileId)}
+        >
+          <div role="gridcell">
+            <h2>
+              <FileIcon kind={hit.kind} />
+              <span title={hit.name}>{hit.name}</span>
+            </h2>
+            <p className="meta" title={hit.path}>
+              {KIND_NAMES[hit.kind]}, {dayLabel(hit.modifiedMs)}, {folderLabel(hit.path)}
+            </p>
+          </div>
+          {hit.fileId === selectedId ? (
+            <Opened hit={hit} search={search} />
+          ) : (
+            <div role="gridcell" className="first">
+              {hit.nameOnly ? <p>Yalnızca adında geçiyor.</p> : hit.snippets[0] && <p><Marked {...hit.snippets[0]} /></p>}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
-function ResultList({ hits, selectedId, onSelect, onOpen, onKeyDown }: Props) {
+// Arama yanıtındaki cümleler hemen görünür; kalanı istenince alınır. Böylece liste
+// kendiliğinden zıplamaz.
+function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
+  const [all, setAll] = useState<Snippet[] | null>(null);
+  const [wanted, setWanted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const query = search.state.query;
+
+  useEffect(() => {
+    if (!wanted) return;
+    let stale = false;
+    preview(hit.fileId, query).then(
+      (snippets) => {
+        if (stale) return;
+        setAll(snippets);
+        setError(null);
+      },
+      (reason) => !stale && setError(String(reason)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [wanted, hit.fileId, hit.modifiedMs, query]); // belge değiştiyse cümleler yeniden alınır
+
+  const snippets = (wanted && all) || hit.snippets;
+  const shown = hit.snippets.reduce((sum, s) => sum + s.highlights.length, 0);
+
   return (
-    <>
-      <div className="row head" aria-hidden="true">
-        <span>Ad</span>
-        <span>Değiştirilme</span>
-        <span className="count">Eşleşme</span>
+    <div role="gridcell" className="opened">
+      {hit.nameOnly ? (
+        <p>
+          {hit.kind === "pdf" && "Bu PDF'in içindeki yazı aranamıyor olabilir (örneğin taranmış belge). "}
+          Yalnızca dosya adı eşleşti.
+        </p>
+      ) : (
+        <ol>
+          {snippets.map((snippet, i) => (
+            <li key={i}>
+              <p><Marked {...snippet} /></p>
+              <span className="where">{whereLabel(snippet)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!wanted && hit.matchCount > shown && (
+        <button type="button" className="text" onClick={() => setWanted(true)}>
+          {hit.matchCount.toLocaleString("tr-TR")} eşleşmenin hepsini göster
+        </button>
+      )}
+      {(error ?? search.actionError) && <p className="error" role="alert">{error ?? search.actionError}</p>}
+      <div className="actions">
+        <button type="button" className="primary" onClick={() => search.open(hit.fileId)}>Belgeyi aç</button>
+        <button type="button" className="text" onClick={() => search.reveal(hit.path)}>Klasörde göster</button>
+        <span className="hint" aria-hidden="true">Enter açar, ↑ ↓ gezinir</span>
       </div>
-      <ul
-        id="results"
-        role="listbox"
-        aria-label="Bulunan belgeler"
-        aria-activedescendant={selectedId === null ? undefined : optionId(selectedId)}
-        tabIndex={0}
-        onKeyDown={onKeyDown}
-      >
-        {hits.map((hit) => (
-          <li
-            key={hit.fileId}
-            id={optionId(hit.fileId)}
-            role="option"
-            aria-selected={hit.fileId === selectedId}
-            className="row"
-            onClick={() => onSelect(hit.fileId)}
-            onDoubleClick={() => onOpen(hit.fileId)}
-          >
-            <span className="file">
-              <span className={`icon ${hit.kind}`} role="img" aria-label={KIND_NAMES[hit.kind]}>
-                {LETTERS[hit.kind]}
-              </span>
-              <span className="names">
-                <span title={hit.name}>{hit.name}</span>
-                <span className="folder" title={hit.path}>{folderLabel(hit.path)}</span>
-              </span>
-            </span>
-            <span className="muted">{dateLabel(hit.modifiedMs)}</span>
-            <span className="muted count">
-              {hit.nameOnly ? (
-                <span className="badge" title="Yalnızca dosya adı eşleşti">adında</span>
-              ) : (
-                hit.matchCount
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </>
+    </div>
   );
 }
 

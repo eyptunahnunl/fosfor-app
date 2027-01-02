@@ -1,93 +1,52 @@
-import { useEffect, useState } from "react";
-import { addFolder, defaultFolders, listFolders, pickFolder, ScanStatus, scanStart } from "./api";
-import { addChoice, FolderChoice, percentOf, scanMessage } from "./text";
+import type { ScanStatus } from "./api";
+import { scanMessage } from "./text";
+import { Logo } from "./icons";
+import { useSetup } from "./useSetup";
+import Progress from "./Progress";
 
 // İlk açılış: klasör seçimi, sonra tarama ilerlemesi.
 function SetupScreen({ scan, onDone }: { scan: ScanStatus | null; onDone: () => void }) {
-  const [choices, setChoices] = useState<FolderChoice[]>([]);
-  const [started, setStarted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    defaultFolders().then(
-      (folders) => setChoices(folders.map((f) => ({ ...f, on: true }))),
-      (reason) => setError(String(reason)),
-    );
-  }, []);
-
-  const selected = choices.filter((c) => c.on);
-
-  async function add() {
-    setError(null);
-    try {
-      const path = await pickFolder();
-      if (path !== null) setChoices((current) => addChoice(current, path));
-    } catch (reason) {
-      setError(String(reason));
-    }
-  }
-
-  async function start() {
-    setBusy(true);
-    setError(null);
-    try {
-      // Önceki deneme yarıda kaldıysa eklenmiş klasörler yeniden eklenmez.
-      const added = (await listFolders()).map((f) => f.path);
-      for (const { path } of selected) {
-        if (!added.includes(path)) await addFolder(path);
-      }
-      await scanStart();
-      setStarted(true);
-    } catch (reason) {
-      setError(String(reason));
-    }
-    setBusy(false);
-  }
+  const { choices, started, error, add, start, toggle, ready, none } = useSetup();
+  const done = scan?.state === "idle";
 
   return (
-    <main className="setup">
-      <div className="card">
-        {!started ? (
-          <>
-            <h1>Aranacak klasörleri seçin</h1>
-            <p className="muted">Alt klasörler de taranır.</p>
+    <main className="setup" key={started ? "scan" : "choose"}>
+      <Logo size={52} />
+      {!started ? (
+        <>
+          <h1>Belgeleriniz hangi klasörlerde?</h1>
+          <p>
+            Fosfor bu klasörlerdeki Word, PDF ve UDF belgelerini okur, sonra içlerinde kelime arar.
+            Belgeler değişmez ve bu bilgisayardan çıkmaz.
+          </p>
+          <div className="sheet">
             {choices.map((choice) => (
               <label className="line" key={choice.path} title={choice.path}>
-                <input
-                  type="checkbox"
-                  checked={choice.on}
-                  onChange={() =>
-                    setChoices(choices.map((c) => (c === choice ? { ...c, on: !c.on } : c)))
-                  }
-                />
+                <input type="checkbox" checked={choice.on} onChange={() => toggle(choice.path)} />
                 <span className="grow">{choice.name}</span>
               </label>
             ))}
-            {error && <p className="error" role="alert">{error}</p>}
-            <div className="buttons">
-              <button type="button" onClick={add}>Klasör ekle</button>
-              <button type="button" className="primary" disabled={busy || !selected.length} onClick={start}>
-                {selected.length ? "Taramayı başlat" : "En az bir klasör seçin"}
-              </button>
+            <div className="line">
+              <button type="button" className="text" onClick={add}>Başka klasör ekle</button>
             </div>
-          </>
-        ) : (
-          <>
-            <h1>{scan?.state === "idle" ? "Belgeler hazır" : "Belgeler okunuyor"}</h1>
-            <progress
-              aria-label="Tarama ilerlemesi"
-              value={scan?.state === "idle" ? 100 : (scan && percentOf(scan.done, scan.total)) ?? undefined}
-              max={100}
-            />
-            <p className="muted" role="status">
-              {scan && scanMessage(scan)}
-              {scan?.state !== "idle" && " Okunan belgelerde şimdiden arayabilirsiniz."}
-            </p>
-            <button type="button" className="primary" autoFocus onClick={onDone}>Aramaya geç</button>
-          </>
-        )}
-      </div>
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button type="button" className="primary big" disabled={!ready} onClick={start}>
+            {none ? "En az bir klasör seçin" : "Belgeleri oku"}
+          </button>
+        </>
+      ) : (
+        <>
+          <h1>{done ? "Belgeleriniz hazır" : "Belgeleriniz okunuyor"}</h1>
+          <Progress scan={scan} />
+          <p role="status">
+            {done
+              ? "Artık içlerinde arayabilirsiniz. Yeni belgeler kendiliğinden eklenir."
+              : `${scan ? scanMessage(scan) : ""} Beklemeniz gerekmez, okunan belgelerde şimdiden arayabilirsiniz.`}
+          </p>
+          <button type="button" className="primary big" autoFocus onClick={onDone}>Aramaya başla</button>
+        </>
+      )}
     </main>
   );
 }
