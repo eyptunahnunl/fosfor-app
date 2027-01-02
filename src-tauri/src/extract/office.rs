@@ -1,17 +1,18 @@
-//! Office belgelerinin (.docx, .pptx) ortak yanı: ikisi de içinde XML dosyaları olan bir
+//! Office belgelerinin (.docx, .pptx, .xlsx) ortak yanı: hepsi içinde XML dosyaları olan bir
 //! zip'tir. Zip'ten dosya okuma, sınırlar, parola denetimi ve paragraf çıkarma buradadır.
 
-use std::io::{Read, Seek};
+use std::io::{self, BufRead, BufReader, Read, Seek};
 
-use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::attributes::Attribute;
+use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
 use super::ExtractError;
 
-/// Bir belgeden açılan bütün XML'lerin toplam sınırı. Küçük bir zip, açılınca belleği
+/// Belleğe alınan belgelerde (.docx, .pptx), açılan bütün XML'lerin toplam sınırı. Küçük bir zip, açılınca belleği
 /// dolduracak kadar büyüyebilir (zip bombası). Gerçek belgeler bunun çok altındadır.
 pub const MAX_XML_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -33,6 +34,14 @@ pub struct Relation {
     pub kind: String,
     /// Hedefin zip içindeki tam yolu.
     pub target: String,
+}
+
+impl Relation {
+    /// Bağın türü bu mu? Adresin başı, dosyanın hangi standartla kaydedildiğine göre
+    /// değişir; yalnızca son parçasına bakılır.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind.rsplit('/').next() == Some(kind)
+    }
 }
 
 impl<R: Read + Seek> Package<R> {
@@ -67,6 +76,23 @@ impl<R: Read + Seek> Package<R> {
             .map_err(|_| ExtractError::Corrupt)
     }
 
+    /// Zip içindeki dosyayı açar ama belleğe almaz; okundukça açılır. Belgenin sınırı
+    /// dolunca dosya bitmiş gibi davranır, `is_used_up` bunu söyler.
+    pub fn stream(&mut self, name: &str) -> Result<Option<impl BufRead>, ExtractError> {
+        match self.archive.by_name(name) {
+            Ok(file) => Ok(Some(BufReader::new(Limited {
+                file,
+                bytes_left: &mut self.bytes_left,
+            }))),
+            Err(ZipError::FileNotFound) => Ok(None),
+            Err(error) => Err(zip_error(error)),
+        }
+    }
+
+    pub fn is_used_up(&self) -> bool {
+        self.bytes_left == 0
+    }
+
     /// Parçanın bağları. `ppt/slides/slide1.xml` dosyasınınkiler
     /// `ppt/slides/_rels/slide1.xml.rels` içindedir; o dosya yoksa bağ da yoktur.
     pub fn relations(&mut self, part: &str) -> Result<Vec<Relation>, ExtractError> {
@@ -75,11 +101,12 @@ impl<R: Read + Seek> Package<R> {
             return Ok(Vec::new());
         };
         let mut relations = Vec::new();
-        for_each_tag(&xml, |tag| {
+        walk(xml.as_bytes(), "Relationships", |item| {
+            let Xml::Start("Relationship", tag) = item else {
+                return Ok(());
+            };
             // External: internet adresi gibi, belgenin dışını gösteren bağ.
-            if tag.local_name().into_inner() != "Relationship"
-                || attribute(tag, "TargetMode")?.as_deref() == Some("External")
-            {
+            if attribute(tag, "TargetMode")?.as_deref() == Some("External") {
                 return Ok(());
             }
             let required = |name| attribute(tag, name)?.ok_or(ExtractError::Corrupt);
@@ -91,6 +118,20 @@ impl<R: Read + Seek> Package<R> {
             Ok(())
         })?;
         Ok(relations)
+    }
+}
+
+/// Okunan her baytı belgenin ortak sınırından düşer.
+struct Limited<'a, T> {
+    file: T,
+    bytes_left: &'a mut u64,
+}
+
+impl<T: Read> Read for Limited<'_, T> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.file.by_ref().take(*self.bytes_left).read(buffer)?;
+        *self.bytes_left -= count as u64;
+        Ok(count)
     }
 }
 
@@ -146,27 +187,70 @@ fn zip_error(error: ZipError) -> ExtractError {
     }
 }
 
-/// Her açılan etiket için `action`ı çağırır. XML yarıda bitiyorsa `Corrupt` döner.
-pub fn for_each_tag(
-    xml: &str,
-    mut action: impl FnMut(&BytesStart) -> Result<(), ExtractError>,
+/// `walk`ın sırayla verdiği parçalar. Adlarda ad alanı öneki yoktur: `x:row` yerine `row`.
+pub enum Xml<'a> {
+    Start(&'a str, &'a BytesStart<'a>),
+    End(&'a str),
+    /// Kaçışları çözülmüş metin; bir metin birkaç parça hâlinde gelebilir.
+    Text(&'a str),
+}
+
+/// XML'i akış hâlinde okur, her parça için `action`ı çağırır. Belleğe yalnızca o anki parça
+/// alınır. Ana etiket `root` değilse veya XML yarıda bitiyorsa `Corrupt` döner.
+pub fn walk(
+    file: impl BufRead,
+    root: &str,
+    mut action: impl FnMut(Xml) -> Result<(), ExtractError>,
 ) -> Result<(), ExtractError> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::from_reader(file);
     reader.config_mut().expand_empty_elements = true;
+    let mut buffer = Vec::new();
     let mut depth = 0;
-    let mut found_any = false;
+    let mut found_root = false;
     loop {
-        match reader.read_event().map_err(|_| ExtractError::Corrupt)? {
+        buffer.clear();
+        match reader.read_event_into(&mut buffer).map_err(xml_error)? {
             Event::Start(tag) => {
+                let name = tag.local_name().into_inner();
+                if depth == 0 && name != root {
+                    return Err(ExtractError::Corrupt);
+                }
+                found_root = true;
                 depth += 1;
-                found_any = true;
-                action(&tag)?;
+                action(Xml::Start(name, &tag))?;
             }
-            Event::End(_) => depth -= 1,
-            Event::Eof if depth == 0 && found_any => return Ok(()),
+            Event::End(tag) => {
+                depth -= 1;
+                action(Xml::End(tag.local_name().into_inner()))?;
+            }
+            Event::Text(text) => action(Xml::Text(&text.xml10_content()))?,
+            Event::CData(text) => action(Xml::Text(&text.xml10_content()))?,
+            Event::GeneralRef(reference) => action(Xml::Text(&reference_text(&reference)?))?,
+            Event::Eof if depth == 0 && found_root => return Ok(()),
             Event::Eof => return Err(ExtractError::Corrupt),
             _ => {}
         }
+    }
+}
+
+/// Akışta disk hatası da XML okurken ortaya çıkar; bozuk dosyadan ayrılır.
+fn xml_error(error: quick_xml::Error) -> ExtractError {
+    match error {
+        quick_xml::Error::Io(error) => error.kind().into(),
+        _ => ExtractError::Corrupt,
+    }
+}
+
+/// `&amp;` ve `&#39;` gibi bir kaçışın karşılığı.
+fn reference_text(reference: &BytesRef) -> Result<String, ExtractError> {
+    let number = reference
+        .resolve_char_ref()
+        .map_err(|_| ExtractError::Corrupt)?;
+    match number {
+        Some(character) => Ok(character.to_string()),
+        None => resolve_predefined_entity(&reference.xml10_content())
+            .map(str::to_string)
+            .ok_or(ExtractError::Corrupt),
     }
 }
 
@@ -174,7 +258,28 @@ pub fn attribute(tag: &BytesStart, name: &str) -> Result<Option<String>, Extract
     let found = tag
         .try_get_attribute(name)
         .map_err(|_| ExtractError::Corrupt)?;
-    Ok(found.map(|attribute| attribute.value.to_string()))
+    found
+        .map(|attribute| attribute_text(&attribute))
+        .transpose()
+}
+
+fn attribute_text(attribute: &Attribute) -> Result<String, ExtractError> {
+    let value = attribute
+        .normalized_value(XmlVersion::Implicit1_0)
+        .map_err(|_| ExtractError::Corrupt)?;
+    Ok(value.into_owned())
+}
+
+/// Slaydın veya çalışma sayfasının bağ kimliği: `<p:sldId id="256" r:id="rId2"/>` → `rId2`.
+/// Önekli `id` aranır; öneksiz olan başka bir numaradır.
+pub fn relation_id(tag: &BytesStart) -> Result<Option<String>, ExtractError> {
+    for attribute in tag.attributes() {
+        let attribute = attribute.map_err(|_| ExtractError::Corrupt)?;
+        if attribute.key.prefix().is_some() && attribute.key.local_name().into_inner() == "id" {
+            return attribute_text(&attribute).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// XML'i baştan sona bir kez okur ve dolu paragrafları belge sırasıyla döner. `root`
@@ -246,16 +351,7 @@ pub fn paragraphs(xml: &str, root: &str) -> Result<Vec<String>, ExtractError> {
             Event::CData(text) if in_text => piece.push_str(&text.xml10_content()),
             // `&amp;` ve `&#39;` gibi kaçışlar ayrı olay olarak gelir.
             Event::GeneralRef(reference) if in_text => {
-                let number = reference
-                    .resolve_char_ref()
-                    .map_err(|_| ExtractError::Corrupt)?;
-                match number {
-                    Some(character) => piece.push(character),
-                    None => piece.push_str(
-                        resolve_predefined_entity(&reference.xml10_content())
-                            .ok_or(ExtractError::Corrupt)?,
-                    ),
-                }
+                piece.push_str(&reference_text(&reference)?);
             }
             Event::Eof => break,
             _ => {}

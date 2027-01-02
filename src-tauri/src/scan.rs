@@ -28,8 +28,8 @@ const MAX_OPEN_FOLDERS: usize = 10;
 /// önce destekleneceğine bakmak içindir. Okuyucusu olan dosya hiç sayılmaz; yine de bir
 /// biçim desteklenince buradan silin.
 const UNSUPPORTED: &[&str] = &[
-    "doc", "xls", "xlsx", "ppt", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg", "eyp",
-    "tif", "tiff", "png", "jpg", "jpeg",
+    "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg", "eyp", "tif",
+    "tiff", "png", "jpg", "jpeg",
 ];
 
 /// İzlemenin bildirdiği yollar. Değer `true` ise yol bir klasör olduğunda içi de taranır
@@ -471,6 +471,7 @@ pub fn doc_kind(path: &Path) -> Option<DocKind> {
         "pdf" => Some(DocKind::Pdf),
         "udf" => Some(DocKind::Udf),
         "pptx" => Some(DocKind::Pptx),
+        "xlsx" | "xlsm" => Some(DocKind::Xlsx),
         _ => None,
     }
 }
@@ -690,6 +691,8 @@ mod tests {
             "B.PDF",
             "alt/c.udf",
             "d.pptx",
+            "e.xlsx",
+            "f.XLSM",
             "not.txt",
             "uzantisiz",
             "~$a.docx",
@@ -702,10 +705,13 @@ mod tests {
 
         let (result, _) = Fake::default().scan(&mut index);
 
-        assert_eq!(names(&index), ["B.PDF", "a.docx", "c.udf", "d.pptx"]);
-        assert_eq!(result.progress, progress(4, 4, 0));
+        assert_eq!(
+            names(&index),
+            ["B.PDF", "a.docx", "c.udf", "d.pptx", "e.xlsx", "f.XLSM"]
+        );
+        assert_eq!(result.progress, progress(6, 6, 0));
         assert!(!result.cancelled);
-        assert_eq!(index.counts().unwrap().indexed, 4);
+        assert_eq!(index.counts().unwrap().indexed, 6);
     }
 
     #[cfg(unix)]
@@ -1042,7 +1048,7 @@ mod tests {
         for name in [
             "a.doc",
             "b.DOC",
-            "alt/c.xlsx",
+            "alt/c.xls",
             "d.docx",
             "e.exe",
             "uzantisiz",
@@ -1077,13 +1083,13 @@ mod tests {
         };
 
         run(&mut index);
-        assert_eq!(counts(&index), expect(&[("doc", 3), ("xlsx", 1)]));
+        assert_eq!(counts(&index), expect(&[("doc", 3), ("xls", 1)]));
 
         // Yeniden sayılır, üst üste eklenmez. Erişilemeyen klasörün sayımı kalır.
         std::fs::remove_file(dir.path().join("a.doc")).unwrap();
         drop(other);
         run(&mut index);
-        assert_eq!(counts(&index), expect(&[("doc", 2), ("xlsx", 1)]));
+        assert_eq!(counts(&index), expect(&[("doc", 2), ("xls", 1)]));
 
         let first = index.list_folders().unwrap()[0].id;
         index.remove_folder(first).unwrap();

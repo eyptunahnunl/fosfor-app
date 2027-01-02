@@ -17,6 +17,8 @@ Belgeleri elle değiştirmeyin. Betiği değiştirirseniz aşağıdaki beklenen 
 | `bozuk.docx` | `sozlesme.docx` dosyasının ilk yarısı; zip olarak açılamaz | Okunamaz: `corrupt` |
 | `sunum.pptx` | Üç slayt: not, tablo, iç içe grup, SmartArt, gizli slayt; dosya adları sunum sırasından farklı | 11 parça |
 | `bozuk.pptx` | `sunum.pptx` dosyasının ilk yarısı | Okunamaz: `corrupt` |
+| `odemeler.xlsx` | İki sayfa (ikincisi gizli): ortak, zengin ve satır içi metin, sayı, formül, hata değeri | 4 satır |
+| `bozuk.xlsx` | `odemeler.xlsx` dosyasının ilk 1000 baytı | Okunamaz: `corrupt` |
 | `iki-sayfa.pdf` | Metinli, iki sayfa | 2 sayfa |
 | `zor-duzen.pdf` | Satır sonunda tireyle bölünmüş kelime, boş 2. sayfa, sol alt köşesi (0, 0) olmayan sayfalar | Metinli 2 sayfa: 1 ve 3 |
 | `taranmis.pdf` | Tek sayfa, yalnızca görüntü; görüntüde "TARAMA" yazar | Okunamaz: `no_text` |
@@ -70,6 +72,14 @@ Tablo hücrelerindeki paragraflar da belge sırasıyla sayılır.
 - Slayt 3 (`slide2.xml`, gizli): `Gizli slaytta uzlaşma teklifi`
 
 Not sayfasındaki slayt numarası alanı (`9`) sonuçta yer almaz. Dosya en küçük yapıdadır; ana slayt ve tema içermediği için PowerPoint'te açılması beklenmez.
+
+### `odemeler.xlsx`
+
+- `Ödemeler` (`sheet2.xml`), satır 1: `Borçlu | Tutar | Açıklama`
+- Satır 2: `Örnek Ticaret | 1500.5 | Kira Sözleşmesi`; "Sözleşmesi" iki biçimli parçadır, sondaki DOĞRU değeri alınmaz
+- Satır 3: yalnızca `#N/A`; sonuçta yer almaz
+- Satır 42: `Toplam | 4.6 | gecikmiş alacak`; sayı dosyada `4.5999999999999996`, son iki hücre formüldür
+- `Arşiv & Eski` (`sheet1.xml`, gizli), satır 1: `Esas no | 2026114`
 
 ### `iki-sayfa.pdf`
 

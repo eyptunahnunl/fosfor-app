@@ -6,7 +6,7 @@ Bu bir plandır; henüz yalnızca Tauri şablonu var.
 
 | Parça | Seçim |
 | --- | --- |
-| .docx, .pptx | `zip` + `quick-xml` |
+| .docx, .pptx, .xlsx | `zip` + `quick-xml` |
 | PDF | `pdfium-render`; her platformun pdfium kütüphanesi pakete eklenir |
 | UDF | zip içindeki XML (örnek dosyayla doğrulanacak) |
 | Taranmış sayfa | Tesseract 5 ve Türkçe dil verisi, ayrı süreç olarak; pakete eklenir |
@@ -22,9 +22,11 @@ trait Extractor {
 }
 ```
 
-Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. Okuyucu metni parçalara böler; her parça belgedeki yerini (`Place`) taşır: PDF'te sayfa, .docx ve UDF'de paragraf, .pptx'te slayt; tablo satırı ve adlı bölüm yeni biçimler için hazırdır. Parçalar belge sırasıyla döner, aynı yer birden çok parçada geçebilir. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
+Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. Okuyucu metni parçalara böler; her parça belgedeki yerini (`Place`) taşır: PDF'te sayfa, .docx ve UDF'de paragraf, .pptx'te slayt, .xlsx'te satır; adlı bölüm yeni biçimler için hazırdır. Parçalar belge sırasıyla döner, aynı yer birden çok parçada geçebilir. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
 
 Sunumda slayt numarası `presentation.xml` içindeki sıradır, dosya adındaki numara değildir; gizli slaytlar da okunur ve sayılır. Her paragraf ayrı parçadır. Konuşmacı notu `slideNotes` türüyle ayrılır ("Slayt 4, notlar"), çünkü eşleşme slaytta görünmez. Tablo, grup ve SmartArt metni okunur; grafik, yorum, alternatif metin, gömülü belge ve ana slayt okunmaz.
+
+Tabloda (.xlsx, .xlsm) bir satır tek parçadır, hücreler ` | ` ile ayrılır: aynı satırdaki kelimeler birlikte görünür ve dizin hücre başına kayıt tutmaz. Sayfa adı ve sırası `workbook.xml`'den gelir; gizli sayfalar da okunur. Sayılar saklandığı gibi, Excel'in 15 basamağına yuvarlanarak yazılır; tarihler Excel'de sayı olduğu için tarih olarak aranamaz. Formül hesaplanmaz, saklı sonucu okunur. Yorum, metin kutusu, grafik, üst ve alt bilgi okunmaz. `.xltx` ve `.xlsb` desteklenmez.
 
 pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüphane açılışta paketteki `pdfium/` klasöründen yüklenir; yüklenemezse PDF'ler `io` nedeniyle okunamayanlara düşer.
 
@@ -74,8 +76,8 @@ Sayfa okuma (`ocr.rs`, `straighten.rs`)
 - Yalnızca bulutta duran dosya (Windows'ta `OFFLINE` veya `RECALL_ON_DATA_ACCESS` özniteliği, macOS'ta `SF_DATALESS` bayrağı) açılmaz, `online_only` diye kaydedilir; indirilince sonraki taramada okunur. Daha önce okunmuş ve değişmemiş dosyanın metni dizinde kalır.
 - Dizin uygulamanın yerel veri klasöründe durur. Klasör macOS ve Linux'ta yalnızca kullanıcının kendisine açıktır (`0700`). Silinen metnin üstüne yazılır (`secure_delete`).
 - Son aramalar (en çok 8) ve son açılan belgeler (en çok 8) yalnızca bu dizinde durur; günlüğe ve hata metnine yazılmaz. Aynı arama sadeleştirilmiş hâliyle bir kez tutulur; aranacak kelimesi olmayan veya 200 karakterden uzun sorgu yazılmaz. `clear_recent_searches` WAL dosyasını da boşaltır. Dizinden düşen belge son açılanlardan da düşer.
-- Okunmayan belge türleri (`scan.rs` içindeki `UNSUPPORTED` listesi: `.doc`, `.xlsx`, `.msg`, resimler gibi) yalnızca uzantı ve adet olarak sayılır; dosya adı ve yolu saklanmaz. Taramanın atladıkları sayılmaz. Sayım tam taramada (görünür veya 15 dakikalık yedek) klasör başına yeniden hesaplanır; klasör izlemenin tek tek yol işleri onu değiştirmez. Erişilemeyen klasörün sayımı kalır, kaldırılan klasörünki silinir.
-- Okuyucuların sınırı: açılmış XML en çok 100 MiB (sunumda bütün parçaların toplamı), PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
+- Okunmayan belge türleri (`scan.rs` içindeki `UNSUPPORTED` listesi: `.doc`, `.xls`, `.msg`, resimler gibi) yalnızca uzantı ve adet olarak sayılır; dosya adı ve yolu saklanmaz. Taramanın atladıkları sayılmaz. Sayım tam taramada (görünür veya 15 dakikalık yedek) klasör başına yeniden hesaplanır; klasör izlemenin tek tek yol işleri onu değiştirmez. Erişilemeyen klasörün sayımı kalır, kaldırılan klasörünki silinir.
+- Okuyucuların sınırı: açılmış XML en çok 100 MiB (sunumda bütün parçaların toplamı), PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur. Tablo farklıdır: akış hâlinde okunur ve sınırda (200.000 dolu satır, 5 milyon dolu hücre, 50 MB metin, 500 MiB açılmış XML) durur; o ana kadarki satırlar aranır, belge ayrıca işaretlenmez.
 
 ### Klasör izleme
 
@@ -96,7 +98,7 @@ Sayfa okuma (`ocr.rs`, `straighten.rs`)
 
 | Modül | İş |
 | --- | --- |
-| `extract/` | `Extractor` arayüzü; `docx.rs`, `pptx.rs`, `pdf.rs`, `udf.rs`; `office.rs` docx ve pptx'in ortak zip ve XML kodu |
+| `extract/` | `Extractor` arayüzü; `docx.rs`, `pptx.rs`, `xlsx.rs`, `pdf.rs`, `udf.rs`; `office.rs` docx, pptx ve xlsx'in ortak zip ve XML kodu |
 | `ocr.rs` | Sayfa görüntüsünü Tesseract ile okuma |
 | `ocr_queue.rs` | Taranmış sayfaları bulma, sırayla okuma, ilerleme |
 | `straighten.rs` | Taranmış sayfanın yönünü ve eğikliğini düzeltme |
@@ -117,7 +119,7 @@ Arayüz Rust tarafını yalnızca bu komutlarla çağırır. Alan adları JSON'd
 Arayüz bu tipleri `src/api.ts` içinde tutar ve `invoke` çağrılarını yalnızca oradan yapar. Backend hazır olmayan komutlar için aynı dosyada uydurma veri dönen bir sahte katman kullanılır.
 
 ```ts
-type DocKind = "docx" | "pdf" | "udf" | "pptx";
+type DocKind = "docx" | "pdf" | "udf" | "pptx" | "xlsx"; // xlsx, .xlsm'i de kapsar
 
 // start ve end, text içinde UTF-16 birimi cinsindendir; JS'te text.slice(start, end) eşleşmeyi verir.
 interface Highlight { start: number; end: number }

@@ -212,6 +212,7 @@ pub enum DocKind {
     Pdf,
     Udf,
     Pptx,
+    Xlsx,
 }
 
 /// Dizine yazılacak dosyanın bilgileri. `&'a str`: metinler kopyalanmaz, çağırandan
@@ -694,6 +695,7 @@ fn doc_kind_name(kind: DocKind) -> &'static str {
         DocKind::Pdf => "pdf",
         DocKind::Udf => "udf",
         DocKind::Pptx => "pptx",
+        DocKind::Xlsx => "xlsx",
     }
 }
 
@@ -705,6 +707,7 @@ impl FromSql for DocKind {
             "pdf" => Ok(DocKind::Pdf),
             "udf" => Ok(DocKind::Udf),
             "pptx" => Ok(DocKind::Pptx),
+            "xlsx" => Ok(DocKind::Xlsx),
             _ => Err(FromSqlError::InvalidType),
         }
     }
@@ -2196,6 +2199,7 @@ mod tests {
             ("iki-sayfa.pdf", DocKind::Pdf),
             ("taranmis.pdf", DocKind::Pdf),
             ("sunum.pptx", DocKind::Pptx),
+            ("odemeler.xlsx", DocKind::Xlsx),
         ] {
             let path = fixtures.join(name);
             let info = FileInfo {
@@ -2214,14 +2218,27 @@ mod tests {
             names
         };
 
-        assert_eq!(names("sozlesme"), ["sozlesme.docx", "sunum.pptx"]);
+        assert_eq!(
+            names("sozlesme"),
+            ["odemeler.xlsx", "sozlesme.docx", "sunum.pptx"]
+        );
         assert_eq!(
             names("alacak"),
-            ["iki-sayfa.pdf", "sozlesme.docx", "sunum.pptx"]
+            [
+                "iki-sayfa.pdf",
+                "odemeler.xlsx",
+                "sozlesme.docx",
+                "sunum.pptx"
+            ]
         );
         assert_eq!(names("ikinci taksit"), ["tablo.docx"]);
         assert_eq!(names("tahliye istinaf uzlasma"), ["sunum.pptx"]);
         assert_eq!(names("\"bilirkişi raporu\""), ["iki-sayfa.pdf"]);
+        // Virgüllü yazılan sayı da bulunur: nokta ve virgül kelimeyi aynı yerden böler.
+        assert_eq!(names("\"1500,5\" ticaret"), ["odemeler.xlsx"]);
+        let hits = index.search("2026114", None, 10).unwrap().hits;
+        let sheet = Some("Arşiv & Eski".to_string());
+        assert_eq!(places(&hits[0].snippets), [Place::Row { sheet, number: 1 }]);
         let hits = index.search("raporunu", None, 10).unwrap().hits;
         assert_eq!(places(&hits[0].snippets), [Place::SlideNotes { number: 1 }]);
         assert_eq!(names("taranmış"), ["taranmis.pdf"]);
