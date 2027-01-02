@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listFolders } from "./api";
+import { useRescanOnFocus } from "./useIndex";
 import { useScanStatus } from "./useScanStatus";
 import { useUpdater } from "./useUpdater";
 import SearchScreen from "./SearchScreen";
@@ -15,6 +16,7 @@ function App() {
   const [screen, setScreen] = useState<Screen>("loading");
   const scan = useScanStatus();
   const updater = useUpdater();
+  useRescanOnFocus(screen !== "loading" && screen !== "setup");
   const toSearch = () => setScreen("search");
 
   // Hiç klasör yoksa ilk açılış ekranı gelir. Liste alınamazsa arama ekranı açılır.

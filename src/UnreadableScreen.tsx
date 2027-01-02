@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listUnreadable, openFile, ScanStatus, UnreadableFile, UnreadableReason } from "./api";
 import { folderLabel, REASON_TABS, REASONS } from "./text";
+import { useIndexVersion } from "./useIndex";
 import Page from "./Page";
 
 function UnreadableScreen({ scan, onBack }: { scan: ScanStatus | null; onBack: () => void }) {
@@ -8,9 +9,11 @@ function UnreadableScreen({ scan, onBack }: { scan: ScanStatus | null; onBack: (
   const [filter, setFilter] = useState<UnreadableReason | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const indexVersion = useIndexVersion();
+
   useEffect(() => {
     listUnreadable().then(setFiles, (reason) => setError(String(reason)));
-  }, [scan?.state]);
+  }, [scan?.state, indexVersion]);
 
   const count = (reason: UnreadableReason) => files?.filter((f) => f.reason === reason).length ?? 0;
   const present = (Object.keys(REASONS) as UnreadableReason[]).filter((r) => count(r) > 0);

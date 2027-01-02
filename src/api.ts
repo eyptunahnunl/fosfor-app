@@ -222,6 +222,23 @@ function setFakeScan(status: ScanStatus) {
   scanListeners.forEach((listener) => listener(status));
 }
 
+const indexListeners = new Set<() => void>();
+
+// Sahte dizin değişikliği: listenin başına uydurma bir belge ekler ve olayı yayar.
+// Tarayıcı konsolundan `fakeIndexChanged()` diye çağrılır.
+export function fakeIndexChanged() {
+  const fileId = 100 + FAKE_DOCS.length;
+  FAKE_DOCS.unshift({
+    fileId,
+    path: `/home/ornek/Masaüstü/Yeni belge ${fileId}.docx`,
+    kind: "docx",
+    modifiedMs: day(12, 30),
+    parts: [[1, "Yeni eklenen belgede de tazminat talebi yer alıyor."]],
+  });
+  indexListeners.forEach((listener) => listener());
+}
+if (typeof window !== "undefined") Object.assign(window, { fakeIndexChanged });
+
 // Hata durumunu denemek için arama kutusuna "hata" yazın.
 const fakeCommands: Commands = {
   async search({ query, kind, limit }) {
@@ -319,6 +336,15 @@ export async function onScanProgress(listener: (status: ScanStatus) => void): Pr
     return () => void scanListeners.delete(listener);
   }
   return listen<ScanStatus>("scan-progress", (event) => listener(event.payload));
+}
+
+// Dizindeki belgeler değişince (klasör izleme) yüksüz gelir. Dinlemeyi bırakan işlevi döner.
+export async function onIndexChanged(listener: () => void): Promise<() => void> {
+  if (USE_FAKE) {
+    indexListeners.add(listener);
+    return () => void indexListeners.delete(listener);
+  }
+  return listen("index-changed", () => listener());
 }
 
 // Aşağıdakiler Rust komutu değil, Tauri ve eklenti çağrılarıdır.

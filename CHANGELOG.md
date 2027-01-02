@@ -4,6 +4,11 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ## [Yayımlanmadı]
 
+### Değişti
+
+- Belgeler değişince açık arama, okunamayan dosyalar ve klasör sayıları kendiliğinden yenilenir; seçili sonuç ve kaydırma konumu korunur
+- Pencere yeniden öne gelince klasörler yeniden taranır (en çok dakikada bir)
+
 ## [0.1.1] - 2027-01-02
 
 ### Düzeltildi
