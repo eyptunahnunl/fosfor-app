@@ -30,6 +30,12 @@ export interface Snippet {
   place: Place;
 }
 
+// Yalnızca `preview` döndürür: kopyalanacak metinler. İkisi de tek satırdır.
+export interface PreviewSnippet extends Snippet {
+  sentence: string; // kesilmemiş cümle
+  paragraphText: string | null; // yalnızca docx ve udf
+}
+
 export interface SearchHit {
   fileId: number;
   path: string;
@@ -109,7 +115,7 @@ export interface UnsupportedCount {
 
 interface Commands {
   search(args: { query: string; kind: DocKind | null; limit: number }): Promise<SearchResult>;
-  preview(args: { fileId: number; query: string }): Promise<Snippet[]>;
+  preview(args: { fileId: number; query: string }): Promise<PreviewSnippet[]>;
   open_file(args: { fileId: number }): Promise<void>;
   list_folders(): Promise<Folder[]>;
   add_folder(args: { path: string }): Promise<Folder>;
@@ -450,7 +456,13 @@ const fakeCommands: Commands = {
   },
   async preview({ fileId, query }) {
     const doc = FAKE_DOCS.find((d) => d.fileId === fileId);
-    return doc ? fakeSnippets(doc, queryWords(query)) : [];
+    if (!doc) return [];
+    // Uydurma parçalar zaten birer paragraftır.
+    return fakeSnippets(doc, queryWords(query)).map((s) => ({
+      ...s,
+      sentence: s.text,
+      paragraphText: doc.kind === "pdf" ? null : s.text,
+    }));
   },
   async open_file({ fileId }) {
     fakeOpenedMs = [{ fileId, openedMs: Date.now() }, ...fakeOpenedMs.filter((f) => f.fileId !== fileId)];

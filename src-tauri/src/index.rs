@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::extract::{ExtractError, Page, Place};
 use crate::normalize::{Term, is_combining_mark, normalize, parse_query};
-use crate::snippet::{Snippet, find_matches, snippets};
+use crate::snippet::{PreviewSnippet, Snippet, find_matches, preview_snippets, snippets};
 
 /// Arama sonucunda dosya başına gösterilen parça sayısı.
 const SEARCH_SNIPPETS: usize = 3;
@@ -520,7 +520,7 @@ impl Index {
     }
 
     /// Belgedeki eşleşen bütün cümleler, belge sırasıyla; en çok `PREVIEW_SNIPPETS` tane.
-    pub fn preview(&self, file_id: i64, query: &str) -> Result<Vec<Snippet>, IndexError> {
+    pub fn preview(&self, file_id: i64, query: &str) -> Result<Vec<PreviewSnippet>, IndexError> {
         let terms = parse_query(query);
         let mut statement = self.conn.prepare_cached(
             "SELECT kind, number, name, text, scanned FROM pages WHERE file_id = ?1 ORDER BY position",
@@ -535,7 +535,7 @@ impl Index {
                 break;
             }
             let matches = find_matches(&page.text, &terms);
-            result.extend(snippets(&page, &matches, row.get(4)?, room));
+            result.extend(preview_snippets(&page, &matches, row.get(4)?, room));
         }
         Ok(result)
     }
@@ -1415,6 +1415,11 @@ mod tests {
         rows.collect::<Result<_, _>>().unwrap()
     }
 
+    fn preview_places(index: &Index, file_id: i64, query: &str) -> Vec<Place> {
+        let found = index.preview(file_id, query).unwrap();
+        found.into_iter().map(|s| s.snippet.place).collect()
+    }
+
     fn places(snippets: &[Snippet]) -> Vec<Place> {
         snippets.iter().map(|s| s.place.clone()).collect()
     }
@@ -1668,11 +1673,11 @@ mod tests {
 
         assert_eq!(user_version(&index.conn), MIGRATIONS.len());
         let pdf = [1, 3].map(|number| Place::Page { number });
-        assert_eq!(places(&index.preview(5, "kira").unwrap()), pdf);
+        assert_eq!(preview_places(&index, 5, "kira"), pdf);
         let hits = index.search("kira", Some(DocKind::Pdf), 10).unwrap().hits;
         assert_eq!(places(&hits[0].snippets), pdf);
         assert_eq!(
-            places(&index.preview(6, "kira").unwrap()),
+            preview_places(&index, 6, "kira"),
             [Place::Paragraph { number: 4 }]
         );
         // Tarama bu bilgilere bakar; değişmedikleri için dosyalar yeniden okunmaz.
@@ -2118,7 +2123,10 @@ mod tests {
         let id = add(&mut index, folder, "/belgeler/a.docx", &["kira"; 5]);
         let found = index.preview(id, "kira").unwrap();
         assert_eq!(
-            places(&found),
+            found
+                .into_iter()
+                .map(|s| s.snippet.place)
+                .collect::<Vec<_>>(),
             [1, 2, 3, 4, 5].map(|number| Place::Paragraph { number })
         );
 
@@ -2169,7 +2177,7 @@ mod tests {
         let expected: Vec<Place> = written.iter().map(|page| page.place.clone()).collect();
         let id = index.save_pages(&file(folder, path), &written).unwrap();
 
-        assert_eq!(places(&index.preview(id, "kira").unwrap()), expected);
+        assert_eq!(preview_places(&index, id, "kira"), expected);
         let hit = &index.search("kira", None, 10).unwrap().hits[0];
         assert_eq!(hit.match_count, expected.len());
         assert_eq!(places(&hit.snippets), expected[..SEARCH_SNIPPETS]);
@@ -2294,7 +2302,7 @@ mod tests {
         let hit = &index.search("sozlesme", None, 10).unwrap().hits[0];
         assert!(hit.scanned && hit.snippets[0].scanned && !hit.name_only);
         assert_eq!(hit.snippets[0].place, Place::Page { number: 2 });
-        assert!(index.preview(id, "kira").unwrap()[0].scanned);
+        assert!(index.preview(id, "kira").unwrap()[0].snippet.scanned);
 
         // Dosya değişince kuyruk ve metin sıfırlanır; klasör silinince hiçbir şey kalmaz.
         add_pdf(&mut index, folder, "/belgeler/a.pdf");
@@ -2419,7 +2427,7 @@ mod tests {
         index.set_ocr_pages(id, 1, &[2]).unwrap();
         index.save_ocr_page(id, 2, &read("kira")).unwrap();
         let numbers = [1, 2, 3].map(|number| Place::Page { number });
-        assert_eq!(places(&index.preview(id, "kira").unwrap()), numbers);
+        assert_eq!(preview_places(&index, id, "kira"), numbers);
         let hits = index.search("kira", None, 10).unwrap().hits;
         assert_eq!(places(&hits[0].snippets), numbers);
     }
@@ -2449,7 +2457,7 @@ mod tests {
         index.set_ocr_pages(5, 1, &[1]).unwrap();
         index.save_ocr_page(5, 1, &read("kira bir")).unwrap();
         let numbers = [1, 2, 3].map(|number| Place::Page { number });
-        assert_eq!(places(&index.preview(5, "kira").unwrap()), numbers);
+        assert_eq!(preview_places(&index, 5, "kira"), numbers);
     }
 
     #[test]
