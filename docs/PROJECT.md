@@ -21,9 +21,11 @@ Fosfor, bilgisayardaki Word, PDF ve UDF belgelerinin içinde kelime arar. İlk k
 - Okunamayan dosyalar listesi
 - Güncelleme butonu
 
-1.0.0 kapsamı: OCR (Tesseract), yeni arayüz (Sade Sayfa), klasör izleme, kolay belge biçimleri (pptx, xlsx, txt, csv, rtf, OpenDocument). Ayrıntı `docs/ROADMAP.md` içinde.
+1.0.0 kapsamı: OCR (Tesseract), yeni arayüz (Sade Sayfa), klasör izleme, kolay belge biçimleri (pptx, xlsx, txt, csv, rtf, OpenDocument), alıntı kopyalama. Ayrıntı `docs/ROADMAP.md` içinde.
 
-Sonraya kaldı: eski .doc ve .xls, e-posta dosyaları, e-Yazışma Paketi (.eyp), resim dosyaları, dava klasörüne göre gruplama, genel kısayol, alıntı kopyalama.
+1.1.0 kapsamı: genel kısayol, tarih ve klasör filtresi, akıllı arama (numara ve tarihleri farklı yazılsa da bulma).
+
+Sonraya kaldı: eski .doc ve .xls, e-posta dosyaları, e-Yazışma Paketi (.eyp), resim dosyaları, dava klasörüne göre gruplama.
 
 Taranmış PDF'ler yalnızca dosya adıyla bulunur ve program bunu açıkça gösterir.
 
