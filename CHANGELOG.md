@@ -4,6 +4,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ## [Yayımlanmadı]
 
+## [0.1.1] - 2027-01-02
+
 ### Düzeltildi
 
 - Uygulama ve kurulum dosyası simgesi olarak Tauri şablon simgesi yerine Fosfor logosu kullanılıyor
