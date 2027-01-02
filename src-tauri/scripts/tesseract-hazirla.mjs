@@ -89,6 +89,7 @@ function derle(cmake, mimari) {
   const ortak = [
     "-DCMAKE_BUILD_TYPE=Release",
     "-DBUILD_SHARED_LIBS=OFF",
+    "-DSW_BUILD=OFF", // Windows'ta varsayılan olan ek paket yöneticisi istenmez
     `-DCMAKE_INSTALL_PREFIX=${kur}`,
     `-DCMAKE_PREFIX_PATH=${kur}`,
   ];
