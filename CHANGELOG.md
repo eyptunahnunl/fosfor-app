@@ -4,6 +4,10 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ## [Yayımlanmadı]
 
+### Eklendi
+
+- Program açıkken eklenen, değişen, silinen ve taşınan belgeler birkaç saniye içinde aramaya kendiliğinden yansır; yeniden taramak gerekmez
+
 ### Değişti
 
 - Belgeler değişince açık arama, okunamayan dosyalar ve klasör sayıları kendiliğinden yenilenir; seçili sonuç ve kaydırma konumu korunur

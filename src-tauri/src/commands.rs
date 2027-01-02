@@ -5,7 +5,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -13,12 +15,16 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::index::{DocKind, Folder, Index, SearchResult, UnreadableFile};
-use crate::scan::scan;
-use crate::scanner::{ScanStatus, Scanner};
+use crate::scan::{scan, scan_changes};
+use crate::scanner::{ScanStatus, Scanner, Work};
 use crate::snippet::Snippet;
+use crate::watcher::{FolderWatcher, Timing};
 
 /// Kapanışta süren taramanın durması için beklenen en uzun süre.
 const SHUT_DOWN_WAIT: Duration = Duration::from_secs(3);
+
+/// `index-changed` en çok bu sıklıkta yayılır.
+const CHANGE_EVERY: Duration = Duration::from_secs(1);
 
 /// Tauri'nin komutlara verdiği ortak durum. Dizin açılamadıysa nedeni saklanır:
 /// program yine açılır, komutlar bu hatayı döner.
@@ -28,6 +34,7 @@ struct Ready {
     /// Komutların kullandığı bağlantı. Tarama kendi bağlantısını açar, aramayı bekletmez.
     index: Mutex<Index>,
     scanner: Scanner,
+    watcher: FolderWatcher,
 }
 
 impl AppState {
@@ -37,11 +44,18 @@ impl AppState {
                 .app_local_data_dir()
                 .map_err(|error| format!("Uygulamanın veri klasörü bulunamadı: {error}"))
                 .and_then(|dir| {
-                    let app = app.clone();
-                    Ready::open(&dir, move |status| {
-                        // Pencere yoksa (kapanış sırasında) bildirim düşer, önemi yok.
-                        let _ = app.emit("scan-progress", status);
-                    })
+                    // Pencere yoksa (kapanış sırasında) bildirimler düşer, önemi yok.
+                    let (progress, change) = (app.clone(), app.clone());
+                    Ready::open(
+                        &dir,
+                        Timing::default(),
+                        move |status| {
+                            let _ = progress.emit("scan-progress", status);
+                        },
+                        at_most_every(CHANGE_EVERY, move || {
+                            let _ = change.emit("index-changed", ());
+                        }),
+                    )
                 }),
         )
     }
@@ -74,29 +88,44 @@ impl AppState {
 impl Ready {
     fn open(
         dir: &Path,
+        timing: Timing,
         notify: impl Fn(ScanStatus) + Send + Sync + 'static,
+        on_change: impl Fn() + Clone + Send + Sync + 'static,
     ) -> Result<Ready, String> {
         fs::create_dir_all(dir)
             .map_err(|error| format!("Uygulamanın veri klasörü oluşturulamadı: {error}"))?;
         make_private(dir);
         let path = dir.join("dizin.db");
-        let index = Index::open(&path).map_err(text)?;
+        let mut index = Index::open(&path).map_err(text)?;
+        index.set_on_change(on_change.clone());
         let unreadable = index.counts().map_err(text)?.unreadable;
 
         let scanner = Scanner::new(
             unreadable,
-            move |cancel, on_progress| {
+            move |work, cancel, on_progress| {
                 let mut index = Index::open(&path).map_err(text)?;
+                index.set_on_change(on_change.clone());
                 let folders = index.list_folders().map_err(text)?;
-                scan(&folders, &mut index, cancel, on_progress).map_err(text)?;
+                match work {
+                    Work::Full => {
+                        scan(&folders, &mut index, cancel, on_progress).map_err(text)?;
+                    }
+                    Work::Changes(changes) => {
+                        scan_changes(&folders, changes, &mut index, cancel).map_err(text)?;
+                    }
+                }
                 Ok(index.counts().map_err(text)?.unreadable)
             },
             notify,
         );
-        Ok(Ready {
+        let watcher = FolderWatcher::start(scanner.clone(), timing);
+        let ready = Ready {
             index: Mutex::new(index),
             scanner,
-        })
+            watcher,
+        };
+        ready.watch_folders(&*ready.index()?)?;
+        Ok(ready)
     }
 
     fn index(&self) -> Result<MutexGuard<'_, Index>, String> {
@@ -114,6 +143,15 @@ impl Ready {
         }
     }
 
+    /// İzlenen klasörleri dizindeki listeyle eşitler. Dizin kilitliyken çağrılır: aynı
+    /// anda eklenen iki klasörün listeleri ters sırada gitmesin.
+    fn watch_folders(&self, index: &Index) -> Result<(), String> {
+        let folders = index.list_folders().map_err(text)?;
+        let paths = folders.into_iter().map(|f| PathBuf::from(f.path)).collect();
+        self.watcher.set_folders(paths);
+        Ok(())
+    }
+
     fn folders(&self) -> Result<Vec<Folder>, String> {
         self.index()?.list_folders().map_err(text)
     }
@@ -123,6 +161,7 @@ impl Ready {
         let index = self.index()?;
         check_new_folder(path, &index.list_folders().map_err(text)?)?;
         let id = index.add_folder(path).map_err(text)?;
+        self.watch_folders(&index)?;
         Ok(FolderInfo {
             id,
             path: path.to_string(),
@@ -135,6 +174,7 @@ impl Ready {
         self.scanner.while_paused(|| {
             let index = self.index()?;
             index.remove_folder(id).map_err(text)?;
+            self.watch_folders(&index)?;
             // Duraklatma bitmeden bildirilir; yeniden başlayan taramanın sonucunu ezmesin.
             let unreadable = index.counts().map_err(text)?.unreadable;
             self.scanner.set_unreadable(unreadable);
@@ -154,6 +194,26 @@ fn make_private(dir: &Path) {
 /// Windows'ta AppData klasörü zaten yalnızca kullanıcının kendisine açıktır.
 #[cfg(not(unix))]
 fn make_private(_dir: &Path) {}
+
+/// `action`ı arka planda çağıran bir işlev döner. İlk çağrı hemen iletilir; `interval`
+/// dolmadan gelenler, süre dolunca tek çağrı olur. Son değişiklik hiç kaybolmaz.
+fn at_most_every(
+    interval: Duration,
+    action: impl Fn() + Send + 'static,
+) -> impl Fn() + Clone + Send + Sync + 'static {
+    // Tek yerlik kanal "bekleyen çağrı var" bayrağıdır; doluysa yenisi zaten gereksizdir.
+    let (sender, calls) = sync_channel(1);
+    // `calls` döngüsü, bütün göndericiler bırakılınca biter.
+    thread::spawn(move || {
+        for () in calls {
+            action();
+            thread::sleep(interval);
+        }
+    });
+    move || {
+        let _ = sender.try_send(());
+    }
+}
 
 /// Hatayı kullanıcıya gösterilecek metne çevirir.
 fn text(error: impl ToString) -> String {
@@ -313,6 +373,10 @@ mod tests {
     use crate::extract::{Page, PageKind};
     use crate::index::FileInfo;
 
+    fn open(dir: &Path) -> Result<Ready, String> {
+        Ready::open(dir, Timing::default(), |_| {}, || {})
+    }
+
     fn add_file(index: &mut Index, path: &str) -> i64 {
         let info = FileInfo {
             folder_id: index.add_folder("/belgeler").unwrap(),
@@ -363,7 +427,7 @@ mod tests {
     fn index_is_created_in_a_new_folder() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("yeni/klasor");
-        assert!(Ready::open(&data, |_| {}).is_ok());
+        assert!(open(&data).is_ok());
         assert!(data.join("dizin.db").is_file());
     }
 
@@ -376,7 +440,7 @@ mod tests {
         // Eski sürümün açık izinle oluşturduğu klasör de kapatılır.
         fs::create_dir(&data).unwrap();
         fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
-        Ready::open(&data, |_| {}).unwrap();
+        open(&data).unwrap();
         let mode = fs::metadata(&data).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
     }
@@ -385,7 +449,7 @@ mod tests {
     fn unusable_index_gives_an_error_instead_of_a_crash() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("dizin.db"), "veritabanı değil".repeat(100)).unwrap();
-        let state = AppState(Ready::open(dir.path(), |_| {}));
+        let state = AppState(open(dir.path()));
         let error = state.ready().err().unwrap();
         assert!(error.starts_with("Arama dizini kullanılamadı"), "{error}");
         state.scan_if_folders_exist();
@@ -502,9 +566,14 @@ mod tests {
             fs::copy(root.join("tests/fixtures").join(name), documents.join(name)).unwrap();
         }
         let (sender, statuses) = channel();
-        let ready = Ready::open(&dir.path().join("veri"), move |status| {
-            let _ = sender.send(status);
-        })
+        let ready = Ready::open(
+            &dir.path().join("veri"),
+            Timing::default(),
+            move |status| {
+                let _ = sender.send(status);
+            },
+            || {},
+        )
         .unwrap();
 
         let path = documents.to_str().unwrap();
@@ -546,7 +615,7 @@ mod tests {
     #[test]
     fn normal_exit_does_not_blame_the_file_being_read() {
         let dir = tempfile::tempdir().unwrap();
-        let ready = Ready::open(dir.path(), |_| {}).unwrap();
+        let ready = open(dir.path()).unwrap();
         let index = ready.index().unwrap();
         let info = FileInfo {
             folder_id: index.add_folder("/belgeler").unwrap(),
@@ -572,9 +641,14 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dir = tempfile::tempdir().unwrap();
         let (sender, statuses) = channel();
-        let ready = Ready::open(&dir.path().join("veri"), move |status| {
-            let _ = sender.send(status);
-        })
+        let ready = Ready::open(
+            &dir.path().join("veri"),
+            Timing::default(),
+            move |status| {
+                let _ = sender.send(status);
+            },
+            || {},
+        )
         .unwrap();
         let mut ids = Vec::new();
         for name in ["bir", "iki"] {
@@ -594,5 +668,157 @@ mod tests {
         let folders = ready.folders().unwrap();
         assert_eq!(folders.len(), 1);
         assert_eq!((folders[0].id, folders[0].file_count), (ids[1], 50));
+    }
+
+    #[test]
+    fn calls_are_merged_but_the_last_one_is_not_lost() {
+        let (sender, calls) = channel();
+        let call = at_most_every(Duration::from_millis(100), move || {
+            let _ = sender.send(());
+        });
+        for _ in 0..1000 {
+            call();
+        }
+        // İlki hemen, kalanların hepsi yerine bir tane (en çok iki: biri araya denk gelebilir).
+        drop(call);
+        let count = calls.iter().count();
+        assert!((1..=3).contains(&count), "{count}");
+
+        let (sender, calls) = channel();
+        let call = at_most_every(Duration::from_millis(100), move || {
+            let _ = sender.send(());
+        });
+        call();
+        calls.recv_timeout(Duration::from_secs(10)).unwrap();
+        call(); // süre dolmadan gelen çağrı da sonunda iletilir
+        calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    /// Koşul sağlanana kadar bekler; bildirimlerin gecikmesi platforma göre değişir.
+    fn wait_until(what: &str, condition: impl Fn() -> bool) {
+        let start = std::time::Instant::now();
+        while !condition() {
+            assert!(start.elapsed() < Duration::from_secs(30), "olmadı: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Gerçek klasör ve gerçek bildirimlerle: kimse tarama istemeden dizin güncellenir.
+    #[test]
+    fn folder_changes_reach_the_index_by_themselves() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().join("belgeler");
+        fs::create_dir(&documents).unwrap();
+        let copy = |from: &str, to: &str| {
+            let content = fs::read(fixtures.join(from)).unwrap();
+            fs::write(documents.join(to), content).unwrap();
+        };
+        let (status_sender, statuses) = channel();
+        let (change_sender, changes) = channel();
+        let change_sender = std::sync::Arc::new(Mutex::new(change_sender));
+        let timing = Timing {
+            quiet: Duration::from_millis(200),
+            check: Duration::from_millis(200),
+            full: Duration::from_secs(3600), // yedek tarama işi üstlenmesin
+        };
+        let ready = Ready::open(
+            &dir.path().join("veri"),
+            timing,
+            move |status| {
+                let _ = status_sender.send(status);
+            },
+            move || {
+                let _ = change_sender.lock().unwrap().send(());
+            },
+        )
+        .unwrap();
+        // Dosya yolu (klasöre göre) → okunamama nedeni.
+        let files = || {
+            let index = ready.index().unwrap();
+            let mut files = Vec::new();
+            for folder in index.list_folders().unwrap() {
+                for stamp in index.file_stamps(folder.id).unwrap() {
+                    let path = Path::new(&stamp.path).strip_prefix(&folder.path).unwrap();
+                    let name = path.to_str().unwrap().replace('\\', "/");
+                    files.push((name, stamp.unreadable_reason));
+                }
+            }
+            files.sort();
+            files
+        };
+        let is = |expected: &[(&str, Option<&str>)]| {
+            files()
+                .iter()
+                .map(|(name, reason)| (name.as_str(), reason.as_deref()))
+                .eq(expected.iter().copied())
+        };
+
+        // Klasör eklenince içi bir kez taranır; buradan sonrası yalnızca bildirimlerledir.
+        copy("sozlesme.docx", "ilk.docx");
+        let id = ready.add_folder(documents.to_str().unwrap()).unwrap().id;
+        wait_until("ekli klasör", || is(&[("ilk.docx", None)]));
+
+        // Ekleme; adda Türkçe harfler.
+        fs::write(documents.join("çığ şöü.docx"), "bozuk").unwrap();
+        wait_until("ekleme", || {
+            is(&[("ilk.docx", None), ("çığ şöü.docx", Some("corrupt"))])
+        });
+        // Değiştirme.
+        copy("sozlesme.docx", "çığ şöü.docx");
+        wait_until("değiştirme", || {
+            is(&[("ilk.docx", None), ("çığ şöü.docx", None)])
+        });
+        // Silme.
+        fs::remove_file(documents.join("çığ şöü.docx")).unwrap();
+        wait_until("silme", || is(&[("ilk.docx", None)]));
+        // Yeni klasöre taşıma, sonra klasörün adını değiştirme.
+        fs::create_dir(documents.join("dava")).unwrap();
+        fs::rename(documents.join("ilk.docx"), documents.join("dava/a.docx")).unwrap();
+        wait_until("taşıma", || is(&[("dava/a.docx", None)]));
+        fs::rename(documents.join("dava"), documents.join("biten")).unwrap();
+        wait_until("klasör taşıma", || is(&[("biten/a.docx", None)]));
+
+        assert!(changes.try_iter().count() >= 5);
+        // Arayüz hiç "taranıyor" görmedi; okunamayan sayısı 0 → 1 → 0 değişti.
+        let seen: Vec<_> = statuses.try_iter().collect();
+        assert!(
+            seen.iter()
+                .all(|s| s.state == crate::scanner::ScanState::Idle)
+        );
+        assert_eq!(
+            seen.iter().map(|s| s.unreadable).collect::<Vec<_>>(),
+            [1, 0]
+        );
+
+        // Klasör gidip gelince (çıkarılan disk) kayıtlar kalır ve izleme sürer.
+        let away = dir.path().join("baska-yer");
+        fs::rename(&documents, &away).unwrap();
+        copy_into(&fixtures, &away, "yokken.docx");
+        wait_until("yokluğun fark edilmesi", || {
+            ready.watcher.count_watched() == 0
+        });
+        assert!(is(&[("biten/a.docx", None)]));
+        fs::rename(&away, &documents).unwrap();
+        wait_until("geri gelen klasör", || {
+            is(&[("biten/a.docx", None), ("yokken.docx", None)])
+        });
+        fs::remove_file(documents.join("yokken.docx")).unwrap();
+        wait_until("yeniden izleme", || is(&[("biten/a.docx", None)]));
+
+        // Klasör kaldırılınca izleme durur.
+        ready.remove_folder(id).unwrap();
+        assert_eq!(ready.watcher.count_watched(), 0);
+        copy("sozlesme.docx", "sonradan.docx");
+        let other = dir.path().join("obur");
+        fs::create_dir(&other).unwrap();
+        copy_into(&fixtures, &other, "b.docx");
+        ready.add_folder(other.to_str().unwrap()).unwrap();
+        wait_until("öbür klasör", || is(&[("b.docx", None)]));
+    }
+
+    fn copy_into(fixtures: &Path, dir: &Path, name: &str) {
+        let content = fs::read(fixtures.join("sozlesme.docx")).unwrap();
+        fs::write(dir.join(name), content).unwrap();
     }
 }

@@ -49,3 +49,6 @@ Bitti: gerçek klasörlerde baştan sona taranıyor.
 - [ ] Bir hafta kullansın, istekleri issue olarak yaz
 
 Bitti: ilk geri bildirim listesi çıktı.
+
+## 7. 0.1.0 sonrası
+- [x] Klasör izleme: program açıkken değişen belgeler kendiliğinden dizine girer
