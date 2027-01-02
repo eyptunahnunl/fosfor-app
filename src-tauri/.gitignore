@@ -9,3 +9,7 @@
 # scripts/pdfium-indir.mjs indirir
 /pdfium/
 /.pdfium-*/
+
+# scripts/tesseract-hazirla.mjs derler
+/tesseract/
+/.tesseract-*/

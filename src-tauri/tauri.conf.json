@@ -4,9 +4,9 @@
   "version": "0.1.1",
   "identifier": "com.tunadev.fosfor",
   "build": {
-    "beforeDevCommand": "node src-tauri/scripts/pdfium-indir.mjs && npm run dev",
+    "beforeDevCommand": "node src-tauri/scripts/pdfium-indir.mjs && node src-tauri/scripts/tesseract-hazirla.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node src-tauri/scripts/pdfium-indir.mjs && npm run build",
+    "beforeBuildCommand": "node src-tauri/scripts/pdfium-indir.mjs && node src-tauri/scripts/tesseract-hazirla.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -35,7 +35,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["pdfium/"],
+    "resources": ["pdfium/", "tesseract/"],
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
