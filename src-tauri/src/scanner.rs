@@ -2,6 +2,10 @@
 //!
 //! Dosyaları gezen kod `scan.rs` içindedir. Burası Tauri'yi bilmez: taramayı yapan iş ve
 //! durumu bildiren işlev dışarıdan verilir, böylece testlerde sahteleri kullanılır.
+//!
+//! Bütün okumalar tek kuyruktan ve tek iş parçacığından geçer. Kullanıcının beklediği
+//! tarama görünürdür; klasör izlemeden gelen işler ve yedek tarama sessizdir, durum
+//! `Idle` kalır.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +15,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::scan::Progress;
+use crate::scan::{Changes, Progress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,11 +34,23 @@ pub struct ScanStatus {
     pub unreadable: u64,
 }
 
-/// Bir taramayı baştan sona yapar ve dizindeki okunamayan dosya sayısını döner.
+/// Kuyruktan alınan iş.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Work {
+    /// Bütün klasörler.
+    Full,
+    /// Yalnızca bu yollar.
+    Changes(Changes),
+}
+
+/// Bir işi baştan sona yapar ve dizindeki okunamayan dosya sayısını döner.
 /// Bayrak `true` olunca yarıda bırakmalıdır.
-type Job = dyn Fn(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String> + Send + Sync;
+type Job =
+    dyn Fn(&Work, &AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String> + Send + Sync;
 type Notify = dyn Fn(ScanStatus) + Send + Sync;
 
+/// Kopyası aynı taramayı yönetir; klasör izleme de bir kopyasını kullanır.
+#[derive(Clone)]
 pub struct Scanner {
     /// `Arc`: aynı veriyi tarama iş parçacığı da kullanır.
     shared: Arc<Shared>,
@@ -54,12 +70,55 @@ struct Control {
     status: ScanStatus,
     /// Tarama iş parçacığı çalışıyor mu?
     running: bool,
-    /// Süren tarama bitince bir tarama daha yapılacak.
-    again: bool,
-    /// `while_paused` içindeyiz; yeni tarama başlatılmaz, `again` ile ertelenir.
+    /// Şu an yapılan iş görünür tarama mı?
+    visible: bool,
+    queue: Queue,
+    /// `while_paused` içindeyiz; yeni iş başlatılmaz, kuyrukta bekler.
     paused: bool,
     /// Program kapanıyor; artık tarama başlatılmaz.
     closing: bool,
+}
+
+/// Bekleyen işler. Aynı türden istekler birleşir, kuyruk uzamaz.
+#[derive(Default)]
+struct Queue {
+    full: bool,
+    /// Tam taramayı kullanıcı mı bekliyor?
+    visible: bool,
+    changes: Changes,
+}
+
+impl Queue {
+    fn is_empty(&self) -> bool {
+        !self.full && self.changes.is_empty()
+    }
+
+    /// Sıradaki iş ve görünür olup olmadığı. Tam tarama, bekleyen tek tek yolları da kapsar.
+    fn take(&mut self) -> Option<(Work, bool)> {
+        // `take`: değeri alır, yerine boşunu bırakır.
+        let queue = std::mem::take(self);
+        if queue.full {
+            Some((Work::Full, queue.visible))
+        } else if queue.changes.is_empty() {
+            None
+        } else {
+            Some((Work::Changes(queue.changes), false))
+        }
+    }
+
+    fn add(&mut self, work: Work, visible: bool) {
+        match work {
+            Work::Full => {
+                self.full = true;
+                self.visible |= visible;
+            }
+            Work::Changes(changes) => {
+                for (path, deep) in changes {
+                    *self.changes.entry(path).or_default() |= deep;
+                }
+            }
+        }
+    }
 }
 
 impl Scanner {
@@ -67,7 +126,7 @@ impl Scanner {
     /// Bu yüzden içinden `Scanner` işlevleri çağrılmamalıdır.
     pub fn new(
         unreadable: u64,
-        job: impl Fn(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String>
+        job: impl Fn(&Work, &AtomicBool, &mut dyn FnMut(Progress)) -> Result<u64, String>
         + Send
         + Sync
         + 'static,
@@ -83,7 +142,8 @@ impl Scanner {
                         unreadable,
                     },
                     running: false,
-                    again: false,
+                    visible: false,
+                    queue: Queue::default(),
                     paused: false,
                     closing: false,
                 }),
@@ -106,18 +166,40 @@ impl Scanner {
         if control.closing {
             return Ok(());
         }
-        if control.running || control.paused {
-            control.again = true;
-            if control.status.state == ScanState::Idle {
-                self.shared.begin(&mut control);
-            }
-            return Ok(());
+        control.queue.add(Work::Full, true);
+        if control.status.state == ScanState::Idle {
+            self.shared.begin(&mut control);
+        }
+        if control.running && !control.visible {
+            // Kullanıcı sessiz işin bitmesini beklemesin; tam tarama onu da kapsar.
+            self.shared.cancel.store(true, Ordering::Relaxed);
         }
         self.launch(&mut control)
     }
 
+    /// Değişen yolları sessizce işletir. İş sürüyorsa sırasını bekler.
+    pub fn submit(&self, changes: Changes) {
+        self.enqueue_quietly(Work::Changes(changes));
+    }
+
+    /// Bütün klasörleri sessizce tarar: izlemenin kaçırdıkları için yedek.
+    pub fn rescan(&self) {
+        self.enqueue_quietly(Work::Full);
+    }
+
+    fn enqueue_quietly(&self, work: Work) {
+        let mut control = self.shared.lock();
+        if control.closing {
+            return;
+        }
+        control.queue.add(work, false);
+        if let Err(error) = self.launch(&mut control) {
+            eprintln!("{error}");
+        }
+    }
+
     /// Süren taramayı iptal eder, durmasını bekler ve `action`ı tarama yokken çalıştırır.
-    /// Tarama iptal edildiyse veya bu sırada istendiyse sonra yeniden başlar.
+    /// İptal edilen iş ve bu sırada istenenler sonra yapılır.
     pub fn while_paused<T>(&self, action: impl FnOnce() -> T) -> T {
         let shared = &self.shared;
         let mut control = shared.lock();
@@ -127,7 +209,6 @@ impl Scanner {
         }
         control.paused = true;
         if control.running {
-            control.again = true;
             shared.cancel.store(true, Ordering::Relaxed);
         }
         while control.running {
@@ -139,11 +220,9 @@ impl Scanner {
 
         let mut control = shared.lock();
         control.paused = false;
-        if control.again && !control.closing {
-            // Başlatılamazsa `launch` durumu `Idle` yapar; `action`ın sonucu yine geçerlidir.
-            if let Err(error) = self.launch(&mut control) {
-                eprintln!("{error}");
-            }
+        // Başlatılamazsa `launch` durumu `Idle` yapar; `action`ın sonucu yine geçerlidir.
+        if let Err(error) = self.launch(&mut control) {
+            eprintln!("{error}");
         }
         shared.changed.notify_all();
         result
@@ -171,12 +250,13 @@ impl Scanner {
             .wait_timeout_while(control, timeout, |control| control.running);
     }
 
+    /// Bekleyen iş varsa ve engel yoksa tarama iş parçacığını başlatır.
     fn launch(&self, control: &mut Control) -> Result<(), String> {
+        if control.running || control.paused || control.closing || control.queue.is_empty() {
+            return Ok(());
+        }
         let shared = Arc::clone(&self.shared);
-        shared.begin(control);
         control.running = true;
-        control.again = false;
-        shared.cancel.store(false, Ordering::Relaxed);
 
         // `move`: iş parçacığı kendi `Arc` kopyasının sahibi olur.
         let spawned = thread::Builder::new()
@@ -184,6 +264,7 @@ impl Scanner {
             .spawn(move || shared.run());
         if let Err(error) = spawned {
             control.running = false;
+            control.queue = Queue::default();
             self.shared.finish(control);
             return Err(format!("Tarama başlatılamadı: {error}"));
         }
@@ -212,38 +293,62 @@ impl Shared {
         (self.notify)(control.status);
     }
 
+    /// Durum zaten `Idle` ise bir şey bildirmez.
     fn finish(&self, control: &mut Control) {
-        control.status.state = ScanState::Idle;
-        (self.notify)(control.status);
+        if control.status.state != ScanState::Idle {
+            control.status.state = ScanState::Idle;
+            (self.notify)(control.status);
+        }
     }
 
-    /// Tarama iş parçacığının gövdesi. İstek kaldıkça tarar.
+    /// Tarama iş parçacığının gövdesi. Kuyrukta iş kaldıkça sürer.
     fn run(&self) {
-        loop {
+        let mut control = self.lock();
+        while !control.paused && !control.closing {
+            let Some((work, visible)) = control.queue.take() else {
+                break;
+            };
+            control.visible = visible;
+            self.cancel.store(false, Ordering::Relaxed);
+            if visible {
+                self.begin(&mut control);
+            }
+            drop(control); // iş sürerken durum sorulabilsin, yeni iş eklenebilsin
+
             // Beklenmedik bir panik durumu sonsuza dek `Scanning` bırakmasın.
             let result = catch_unwind(AssertUnwindSafe(|| {
-                (self.job)(&self.cancel, &mut |progress| self.report(progress))
+                (self.job)(&work, &self.cancel, &mut |progress| {
+                    if visible {
+                        self.report(progress);
+                    }
+                })
             }))
             .unwrap_or_else(|_| Err("beklenmeyen hata".to_string()));
 
-            let mut control = self.lock();
+            control = self.lock();
+            control.visible = false;
+            if self.cancel.load(Ordering::Relaxed) {
+                control.queue.add(work, visible); // yarım kaldı
+            }
+            let before = control.status.unreadable;
             match result {
                 Ok(unreadable) => control.status.unreadable = unreadable,
                 Err(error) => eprintln!("Tarama tamamlanamadı: {error}"),
             }
-            if control.again && !control.paused && !control.closing {
-                control.again = false;
-                self.begin(&mut control);
-                continue;
-            }
-            control.running = false;
-            // Duraklatmadan sonra devam edecekse arayüz arada "bitti" görmesin.
-            if !control.again || control.closing {
+            if control.status.state == ScanState::Idle {
+                // Sessiz iş: arayüz yalnızca sayı değiştiyse haber alır.
+                if control.status.unreadable != before {
+                    (self.notify)(control.status);
+                }
+            } else if !control.queue.visible {
                 self.finish(&mut control);
             }
-            self.changed.notify_all();
-            return;
         }
+        if control.closing {
+            self.finish(&mut control);
+        }
+        control.running = false;
+        self.changed.notify_all();
     }
 
     fn report(&self, progress: Progress) {
@@ -270,7 +375,7 @@ mod tests {
     /// `finish`ten sonuç gelene veya iptal edilene kadar sürer.
     struct Fake {
         scanner: Arc<Scanner>,
-        started: Receiver<()>,
+        started: Receiver<Work>,
         finish: Sender<Result<u64, String>>,
         statuses: Receiver<ScanStatus>,
         cancelled: Arc<AtomicUsize>,
@@ -287,9 +392,9 @@ mod tests {
 
         let scanner = Scanner::new(
             0,
-            move |cancel, on_progress| {
+            move |work, cancel, on_progress| {
                 on_progress(Progress::default());
-                started_tx.send(()).unwrap();
+                started_tx.send(work.clone()).unwrap();
                 loop {
                     if cancel.load(Ordering::Relaxed) {
                         count.fetch_add(1, Ordering::Relaxed);
@@ -320,8 +425,17 @@ mod tests {
     }
 
     impl Fake {
-        fn wait_start(&self) {
-            self.started.recv_timeout(WAIT).expect("tarama başlamadı");
+        fn wait_start(&self) -> Work {
+            self.started.recv_timeout(WAIT).expect("tarama başlamadı")
+        }
+
+        /// Kuyruk boşalıp iş parçacığı durana kadar bekler.
+        fn wait_stopped(&self) {
+            let shared = &self.scanner.shared;
+            let mut control = shared.lock();
+            while control.running {
+                control = shared.wait(control);
+            }
         }
 
         /// `Idle` bildirimini bekler ve döner.
@@ -477,6 +591,87 @@ mod tests {
         assert_eq!(fake.scanner.status().state, ScanState::Idle);
         fake.scanner.start().unwrap();
         fake.assert_not_started();
+    }
+
+    fn changes(names: &[&str]) -> Changes {
+        names.iter().map(|name| (name.into(), false)).collect()
+    }
+
+    #[test]
+    fn quiet_work_keeps_the_state_idle() {
+        let fake = fake();
+        fake.scanner.submit(changes(&["a"]));
+        assert_eq!(fake.wait_start(), Work::Changes(changes(&["a"])));
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+
+        // İş sürerken gelenler birleşip tek iş olur.
+        fake.scanner.submit(changes(&["b"]));
+        fake.scanner.submit(changes(&["b", "c"]));
+        fake.finish.send(Ok(0)).unwrap();
+        assert_eq!(fake.wait_start(), Work::Changes(changes(&["b", "c"])));
+
+        // Okunamayan sayısı değişmedikçe bildirim yok, değişince `Idle` ile bir tane.
+        fake.finish.send(Ok(4)).unwrap();
+        fake.wait_stopped();
+        let statuses: Vec<_> = fake.statuses.try_iter().collect();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0], fake.scanner.status());
+        assert_eq!(
+            (statuses[0].state, statuses[0].unreadable),
+            (ScanState::Idle, 4)
+        );
+    }
+
+    #[test]
+    fn changes_during_a_scan_wait_for_their_turn() {
+        let fake = fake();
+        fake.scanner.start().unwrap();
+        assert_eq!(fake.wait_start(), Work::Full);
+        fake.scanner.submit(changes(&["a"]));
+        fake.assert_not_started();
+
+        fake.finish.send(Ok(0)).unwrap();
+        // Arayüz sessiz işi beklemeden taramanın bittiğini öğrenir.
+        fake.wait_idle();
+        assert_eq!(fake.wait_start(), Work::Changes(changes(&["a"])));
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_stopped();
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn user_scan_replaces_quiet_work() {
+        let fake = fake();
+        fake.scanner.submit(changes(&["a"]));
+        fake.wait_start();
+
+        fake.scanner.start().unwrap();
+        assert_eq!(fake.scanner.status().state, ScanState::Scanning);
+        // Sessiz iş bırakılır; yarım kalan yolu tam tarama kapsar.
+        assert_eq!(fake.wait_start(), Work::Full);
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 1);
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_idle();
+        fake.wait_stopped();
+        fake.assert_not_started();
+    }
+
+    #[test]
+    fn paused_quiet_work_is_done_afterwards() {
+        let fake = fake();
+        fake.scanner.submit(changes(&["a"]));
+        fake.wait_start();
+        fake.scanner
+            .while_paused(|| fake.scanner.submit(changes(&["b"])));
+        assert_eq!(fake.wait_start(), Work::Changes(changes(&["a", "b"])));
+
+        fake.scanner.rescan();
+        fake.finish.send(Ok(0)).unwrap();
+        assert_eq!(fake.wait_start(), Work::Full);
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+        fake.finish.send(Ok(0)).unwrap();
+        fake.wait_stopped();
+        assert!(fake.statuses.try_iter().next().is_none());
     }
 
     #[test]

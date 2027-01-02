@@ -196,6 +196,8 @@ struct TextMatch {
 
 pub struct Index {
     conn: Connection,
+    /// Arama sonuçlarını etkileyen her yazmadan sonra çağrılır.
+    on_change: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Index {
@@ -234,7 +236,22 @@ impl Index {
             tx.pragma_update(None, "user_version", done + 1)?;
             tx.commit()?;
         }
-        Ok(Index { conn })
+        Ok(Index {
+            conn,
+            on_change: None,
+        })
+    }
+
+    /// Dosya eklenince, değişince veya silinince `action` çağrılır. Sık çağrılabilir ve
+    /// dizin meşgulken çalışır; bu yüzden hemen dönmelidir.
+    pub fn set_on_change(&mut self, action: impl Fn() + Send + 'static) {
+        self.on_change = Some(Box::new(action));
+    }
+
+    fn changed(&self) {
+        if let Some(action) = &self.on_change {
+            action();
+        }
     }
 
     /// Klasörü ekler ve kimliğini döner. Zaten ekliyse var olan kimlik döner.
@@ -254,6 +271,7 @@ impl Index {
     pub fn remove_folder(&self, id: i64) -> Result<(), IndexError> {
         self.conn
             .execute("DELETE FROM folders WHERE id = ?1", [id])?;
+        self.changed();
         Ok(())
     }
 
@@ -300,6 +318,7 @@ impl Index {
             }
         }
         tx.commit()?;
+        self.changed();
         Ok(file_id)
     }
 
@@ -313,12 +332,14 @@ impl Index {
         let tx = self.conn.transaction()?;
         let file_id = replace_file(&tx, file, Some(reason))?;
         tx.commit()?;
+        self.changed();
         Ok(file_id)
     }
 
     /// Dosyayı dizinden siler. Diskteki dosyaya dokunmaz.
     pub fn remove_file(&self, id: i64) -> Result<(), IndexError> {
         self.conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
+        self.changed();
         Ok(())
     }
 
@@ -701,8 +722,11 @@ impl Index {
                 replace_file(&tx, &file, Some(ExtractError::Corrupt))?;
             }
         }
-        tx.execute("DELETE FROM reading", [])?;
+        let failed = tx.execute("DELETE FROM reading", [])?;
         tx.commit()?;
+        if failed > 0 {
+            self.changed();
+        }
         Ok(())
     }
 

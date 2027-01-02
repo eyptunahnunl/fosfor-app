@@ -5,6 +5,7 @@ pub mod normalize;
 pub mod scan;
 pub mod scanner;
 pub mod snippet;
+pub mod watcher;
 
 use std::panic::{PanicHookInfo, set_hook};
 

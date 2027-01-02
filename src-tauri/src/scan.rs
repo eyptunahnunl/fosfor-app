@@ -3,8 +3,9 @@
 //! Belgeler yalnızca okunur. Tarama tek iş parçacığında sırayla yapılır, çünkü pdfium
 //! iş parçacığı güvenli değildir.
 
-use std::collections::{HashMap, HashSet};
-use std::fs::Metadata;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fs::{self, Metadata};
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,14 @@ use crate::index::{DocKind, FileInfo, FileStamp, Folder, Index, IndexError};
 
 /// İlerleme en çok bu sıklıkta bildirilir (ilk ve son bildirim her zaman yapılır).
 const REPORT_EVERY: Duration = Duration::from_millis(200);
+
+/// Gezintide aynı anda açık tutulan en çok klasör. walkdir 3'te kendiliğinden bir sınır yok;
+/// çok derin bir ağaç, programın açabileceği dosya hakkını bitirirdi.
+const MAX_OPEN_FOLDERS: usize = 10;
+
+/// İzlemenin bildirdiği yollar. Değer `true` ise yol bir klasör olduğunda içi de taranır
+/// (yeni veya taşınmış klasör); `false` ise yalnızca yolun kendisi değişmiştir.
+pub type Changes = BTreeMap<PathBuf, bool>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Progress {
@@ -52,6 +61,18 @@ pub fn scan(
     on_progress: impl FnMut(Progress),
 ) -> Result<ScanResult, IndexError> {
     scan_with(folders, index, cancel, on_progress, extractor_for)
+}
+
+/// Yalnızca verilen yolları dizinle eşitler; kurallar `scan` ile aynıdır. Taşıma, eski yolun
+/// silinmesi ve yeni yolun eklenmesidir. Ekli bir klasörün içinde olmayan yollar atlanır.
+/// İptal edilirse `false` döner; aynı değişikliklerle yeniden çağrılabilir.
+pub fn scan_changes(
+    folders: &[Folder],
+    changes: &Changes,
+    index: &mut Index,
+    cancel: &AtomicBool,
+) -> Result<bool, IndexError> {
+    scan_changes_with(folders, changes, index, cancel, extractor_for)
 }
 
 /// Diskte bulunan ve okuyucusu olan bir dosya.
@@ -97,14 +118,8 @@ fn scan_with<'a>(
         });
     }
 
-    // Anahtar yoldur: iç içe iki klasörde dosyanın kaydı hangisine ait olursa olsun bulunur.
-    let mut known: HashMap<String, FileStamp> = HashMap::new();
-    for folder in folders {
-        for stamp in index.file_stamps(folder.id)? {
-            known.insert(stamp.path.clone(), stamp);
-        }
-    }
-    remove_missing(index, &known, &walk)?;
+    let known = known_files(folders, index)?;
+    remove_missing(index, &known, &walk, |_| true)?;
 
     progress.total = walk.files.len() as u64;
     on_progress(progress);
@@ -131,6 +146,135 @@ fn scan_with<'a>(
     })
 }
 
+/// Dizindeki dosyalar. Anahtar yoldur: iç içe iki klasörde dosyanın kaydı hangisine ait
+/// olursa olsun bulunur.
+fn known_files(
+    folders: &[Folder],
+    index: &Index,
+) -> Result<HashMap<String, FileStamp>, IndexError> {
+    let mut known = HashMap::new();
+    for folder in folders {
+        for stamp in index.file_stamps(folder.id)? {
+            known.insert(stamp.path.clone(), stamp);
+        }
+    }
+    Ok(known)
+}
+
+/// `scan_changes` ile aynı; okuyucu seçimi parametredir.
+fn scan_changes_with<'a>(
+    folders: &[Folder],
+    changes: &Changes,
+    index: &mut Index,
+    cancel: &AtomicBool,
+    find_extractor: impl Fn(&Path) -> Option<&'a dyn Extractor>,
+) -> Result<bool, IndexError> {
+    index.fail_unfinished()?;
+
+    // Erişilemeyen klasörün altındaki yollar "yok" görünür ama silinmiş sayılmaz.
+    let available: Vec<&Folder> = folders
+        .iter()
+        .filter(|folder| fs::read_dir(&folder.path).is_ok())
+        .collect();
+    let mut walk = Walk::default();
+    let mut seen = HashSet::new();
+    // Durumu kesin bilinen yollar: bunların altında olup diskte bulunmayan kayıt silinir.
+    let mut checked: HashSet<&Path> = HashSet::new();
+    let mut affected: Vec<Folder> = Vec::new();
+
+    for (path, deep) in changes {
+        let Some(folder) = available.iter().find(|f| path.starts_with(&f.path)) else {
+            continue;
+        };
+        match look_up(Path::new(&folder.path), path, *deep) {
+            OnDisk::Unknown => continue,
+            OnDisk::Nothing => {}
+            OnDisk::Tree(start) => {
+                walk_tree(
+                    folder,
+                    &start,
+                    cancel,
+                    &find_extractor,
+                    &mut seen,
+                    &mut walk,
+                );
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        checked.insert(path);
+        if !affected.iter().any(|f| f.id == folder.id) {
+            affected.push(Folder::clone(folder));
+        }
+    }
+
+    let known = known_files(&affected, index)?;
+    remove_missing(index, &known, &walk, |path| {
+        // `ancestors`: yolun kendisi, üst klasörü, onun üstü...
+        path.ancestors().any(|part| checked.contains(part))
+    })?;
+    for file in &walk.files {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        process(index, file, known.get(&file.path))?;
+    }
+    Ok(true)
+}
+
+/// Bildirilen bir yolun diskteki durumu.
+enum OnDisk {
+    /// Bu yoldan başlayarak gezilmeli.
+    Tree(PathBuf),
+    /// Burada taranacak bir şey yok: silinmiş, gizli veya sembolik bağ.
+    Nothing,
+    /// Bakılamadı veya bakmak gerekmiyor; kayıtlara dokunulmaz.
+    Unknown,
+}
+
+fn look_up(root: &Path, path: &Path, deep: bool) -> OnDisk {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return OnDisk::Unknown;
+    };
+    if has_skipped_name(relative) {
+        return OnDisk::Nothing;
+    }
+    // Tam taramanın girmeyeceği bir klasörün içinde miyiz? Kökten aşağı doğru bakılır.
+    let mut current = root.to_path_buf();
+    let mut is_dir = true;
+    for name in relative {
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.is_symlink() || is_hidden_dir(&metadata) => {
+                return OnDisk::Nothing;
+            }
+            Ok(metadata) => is_dir = metadata.is_dir(),
+            Err(error) => {
+                return match error.kind() {
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => OnDisk::Nothing,
+                    _ => OnDisk::Unknown,
+                };
+            }
+        }
+    }
+    if is_dir && !deep {
+        return OnDisk::Unknown;
+    }
+    if path == root {
+        return OnDisk::Tree(root.to_path_buf());
+    }
+    OnDisk::Tree(name_on_disk(root, path).unwrap_or_else(|| path.to_path_buf()))
+}
+
+/// Yolun diskteki yazılışı. macOS ve Windows'ta "A.docx" diye yeniden adlandırılan dosya
+/// "a.docx" yoluyla da bulunur; diskteki ad kullanılmazsa iki ayrı dosya sanılırdı.
+fn name_on_disk(root: &Path, path: &Path) -> Option<PathBuf> {
+    let real_root = root.canonicalize().ok()?;
+    let real = path.canonicalize().ok()?;
+    Some(root.join(real.strip_prefix(real_root).ok()?))
+}
+
 fn walk_folders<'a>(
     folders: &[Folder],
     cancel: &AtomicBool,
@@ -139,54 +283,68 @@ fn walk_folders<'a>(
     let mut walk = Walk::default();
     // İç içe eklenen klasörlerde aynı dosya iki kez sayılmasın.
     let mut seen = HashSet::new();
-
     for folder in folders {
-        // Sembolik bağlar izlenmez (walkdir'in varsayılanı); döngüye girilmez.
-        let entries = WalkDir::new(&folder.path)
-            .sort_by_file_name()
-            .into_iter()
-            // `filter_entry` bir klasörü elerse içine de girilmez.
-            .filter_entry(|entry| !is_skipped(entry));
-
-        for entry in entries {
-            if cancel.load(Ordering::Relaxed) {
-                return walk;
-            }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    let path = error.path().unwrap_or(Path::new(&folder.path));
-                    walk.inaccessible.push(path.to_path_buf());
-                    continue;
-                }
-            };
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let Some(extractor) = find_extractor(entry.path()) else {
-                continue;
-            };
-            let (Some(path), Some(kind)) = (entry.path().to_str(), doc_kind(entry.path())) else {
-                continue; // UTF-8 olmayan yol
-            };
-            let Ok(metadata) = entry.metadata() else {
-                walk.inaccessible.push(entry.path().to_path_buf());
-                continue;
-            };
-            if seen.insert(path.to_string()) {
-                walk.files.push(Found {
-                    folder_id: folder.id,
-                    path: path.to_string(),
-                    kind,
-                    size: metadata.len(),
-                    modified_ms: modified_ms(&metadata),
-                    online_only: is_online_only(&metadata),
-                    extractor,
-                });
-            }
-        }
+        let start = Path::new(&folder.path);
+        walk_tree(folder, start, cancel, &find_extractor, &mut seen, &mut walk);
     }
     walk
+}
+
+/// `start` klasörünü (veya dosyasını) gezip bulduklarını `walk`a ekler.
+fn walk_tree<'a>(
+    folder: &Folder,
+    start: &Path,
+    cancel: &AtomicBool,
+    find_extractor: &impl Fn(&Path) -> Option<&'a dyn Extractor>,
+    seen: &mut HashSet<String>,
+    walk: &mut Walk<'a>,
+) {
+    // Sembolik bağlar izlenmez (walkdir'in varsayılanı); döngüye girilmez.
+    let entries = WalkDir::new(start)
+        .max_open(MAX_OPEN_FOLDERS)
+        .sort_by_file_name()
+        .into_iter()
+        // `filter_entry` bir klasörü elerse içine de girilmez.
+        .filter_entry(|entry| !is_skipped(entry));
+
+    for entry in entries {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                walk.inaccessible
+                    .push(error.path().unwrap_or(start).to_path_buf());
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Some(extractor) = find_extractor(entry.path()) else {
+            continue;
+        };
+        let (Some(path), Some(kind)) = (entry.path().to_str(), doc_kind(entry.path())) else {
+            continue; // UTF-8 olmayan yol
+        };
+        // walkdir'in kendi `Metadata` türü bulut bayraklarını vermez; standart olanı gerekir.
+        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+            walk.inaccessible.push(entry.path().to_path_buf());
+            continue;
+        };
+        if seen.insert(path.to_string()) {
+            walk.files.push(Found {
+                folder_id: folder.id,
+                path: path.to_string(),
+                kind,
+                size: metadata.len(),
+                modified_ms: modified_ms(&metadata),
+                online_only: is_online_only(&metadata),
+                extractor,
+            });
+        }
+    }
 }
 
 /// Gizli klasör ve dosyalar ile Word'ün `~$` geçici dosyaları atlanır.
@@ -195,23 +353,30 @@ fn is_skipped(entry: &DirEntry) -> bool {
     if entry.depth() == 0 {
         return false;
     }
-    let name = entry.file_name().to_string_lossy();
-    name.starts_with('.') || name.starts_with("~$") || has_hidden_attribute(entry)
+    // `is_hidden`, Windows'ta gizli özniteliğine bakar (örneğin AppData).
+    is_skipped_name(entry.file_name()) || (entry.file_type().is_dir() && entry.is_hidden())
 }
 
-/// Windows'ta gizlilik adla değil dosya özniteliğiyle belirtilir (örneğin AppData).
+fn is_skipped_name(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || name.starts_with("~$")
+}
+
+/// Ekli klasöre göre yazılmış yolun herhangi bir parçası adı yüzünden atlanıyor mu?
+pub fn has_skipped_name(relative: &Path) -> bool {
+    relative.iter().any(is_skipped_name)
+}
+
+/// Windows'ta gizlilik adla değil dosya özniteliğiyle belirtilir.
 #[cfg(windows)]
-fn has_hidden_attribute(entry: &DirEntry) -> bool {
+fn is_hidden_dir(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    entry.file_type().is_dir()
-        && entry
-            .metadata()
-            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+    metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
 #[cfg(not(windows))]
-fn has_hidden_attribute(_entry: &DirEntry) -> bool {
+fn is_hidden_dir(_metadata: &Metadata) -> bool {
     false
 }
 
@@ -254,7 +419,7 @@ fn macos_online_only(flags: u32) -> bool {
     flags & SF_DATALESS != 0
 }
 
-fn doc_kind(path: &Path) -> Option<DocKind> {
+pub fn doc_kind(path: &Path) -> Option<DocKind> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "docx" => Some(DocKind::Docx),
         "pdf" => Some(DocKind::Pdf),
@@ -276,15 +441,17 @@ fn remove_missing(
     index: &Index,
     known: &HashMap<String, FileStamp>,
     walk: &Walk,
+    in_scope: impl Fn(&Path) -> bool,
 ) -> Result<(), IndexError> {
     let on_disk: HashSet<&str> = walk.files.iter().map(|f| f.path.as_str()).collect();
     for stamp in known.values() {
+        let path = Path::new(&stamp.path);
+        if on_disk.contains(stamp.path.as_str()) || !in_scope(path) {
+            continue;
+        }
         // `Path::starts_with` ad ad karşılaştırır: "/a/bc", "/a/b" altında sayılmaz.
-        let unknown = walk
-            .inaccessible
-            .iter()
-            .any(|dir| Path::new(&stamp.path).starts_with(dir));
-        if !unknown && !on_disk.contains(stamp.path.as_str()) {
+        let unknown = walk.inaccessible.iter().any(|dir| path.starts_with(dir));
+        if !unknown {
             index.remove_file(stamp.id)?;
         }
     }
@@ -294,6 +461,8 @@ fn remove_missing(
 /// Gerekiyorsa dosyayı okuyup dizine yazar. Dosya okunamayanlardaysa `true` döner.
 fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result<bool, IndexError> {
     let version = file.extractor.version();
+    // Değişmemiş dosya için dizinde zaten yazan neden; aynısı yeniden yazılmaz.
+    let mut recorded = None;
     if let Some(stamp) = known {
         let unchanged = stamp.size == file.size
             && stamp.modified_ms == file.modified_ms
@@ -306,12 +475,17 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
         if unchanged && !retry {
             return Ok(stamp.unreadable_reason.is_some());
         }
+        if unchanged {
+            recorded = stamp.unreadable_reason.as_deref();
+        }
     }
 
     // Açılmadan kaydedilir. Daha önce okunmuş ve değişmemiş dosya buraya gelmez:
     // metni dizinde kalır, aranmaya devam eder.
     if file.online_only {
-        index.save_unreadable(&file_info(file, version), ExtractError::OnlineOnly)?;
+        if recorded != Some("online_only") {
+            index.save_unreadable(&file_info(file, version), ExtractError::OnlineOnly)?;
+        }
         return Ok(true);
     }
 
@@ -334,11 +508,13 @@ fn process(index: &mut Index, file: &Found, known: Option<&FileStamp>) -> Result
         Err(reason) => {
             // Sayımdan sonra silinmiş dosya kaydedilmez; eski kaydı sonraki taramada düşer.
             let deleted = reason == ExtractError::Io
-                && std::fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+                && fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
             if deleted {
                 return Ok(false);
             }
-            index.save_unreadable(&info, reason)?;
+            if !(reason == ExtractError::Io && recorded == Some("io")) {
+                index.save_unreadable(&info, reason)?;
+            }
             Ok(true)
         }
     }
@@ -359,7 +535,7 @@ fn file_info<'a>(file: &'a Found, extractor_version: u32) -> FileInfo<'a> {
 mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
-    use std::fs::{self, File};
+    use std::fs::File;
     use std::time::SystemTime;
 
     use tempfile::TempDir;
@@ -590,6 +766,206 @@ mod tests {
         assert_eq!(fake.scan(&mut index).0.progress, progress(1, 1, 0));
         assert!(fake.scan(&mut index).1.is_empty());
         assert_eq!(names(&index), ["a.docx"]);
+    }
+
+    impl Fake {
+        /// Yalnızca verilen yolları işler ve okunan dosyaların adlarını döner.
+        fn scan_changes(&self, index: &mut Index, changes: &[(PathBuf, bool)]) -> Vec<String> {
+            let done = scan_changes_with(
+                &index.list_folders().unwrap(),
+                &changes.iter().cloned().collect(),
+                index,
+                &AtomicBool::new(false),
+                |path| doc_kind(path).map(|_| self as &dyn Extractor),
+            )
+            .unwrap();
+            assert!(done);
+            self.read.take()
+        }
+    }
+
+    #[test]
+    fn only_changed_paths_are_looked_at() {
+        let dir = TempDir::new().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        for name in ["a.docx", "b.docx", "alt/c.docx"] {
+            write(dir.path(), name, "metin");
+        }
+        let mut index = index_of(&[dir.path()]);
+        let fake = Fake::default();
+        fake.scan(&mut index);
+
+        write(dir.path(), "a.docx", "değişti");
+        write(dir.path(), "b.docx", "bu da değişti ama bildirilmedi");
+        write(dir.path(), "yeni.docx", "metin");
+        write(dir.path(), "not.txt", "metin");
+        fs::remove_dir_all(path("alt")).unwrap();
+        let changes = [
+            (path("a.docx"), false),
+            (path("yeni.docx"), false),
+            (path("not.txt"), false),
+            (path("alt"), true),
+            (path("hic-olmadi.docx"), true),
+        ];
+        assert_eq!(
+            fake.scan_changes(&mut index, &changes),
+            ["a.docx", "yeni.docx"]
+        );
+        assert_eq!(names(&index), ["a.docx", "b.docx", "yeni.docx"]);
+        // Aynı bildirim yeniden gelirse dosya yeniden okunmaz.
+        assert!(fake.scan_changes(&mut index, &changes).is_empty());
+    }
+
+    #[test]
+    fn moved_folder_leaves_its_old_place() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "eski/a.docx", "metin");
+        write(dir.path(), "eskisi/b.docx", "metin");
+        let mut index = index_of(&[dir.path()]);
+        let fake = Fake::default();
+        fake.scan(&mut index);
+
+        let (old, new) = (dir.path().join("eski"), dir.path().join("yeni"));
+        fs::rename(&old, &new).unwrap();
+        // Klasörün kendi bilgisinin değişmesi içinin taranmasını gerektirmez.
+        assert!(
+            fake.scan_changes(&mut index, &[(new.clone(), false)])
+                .is_empty()
+        );
+        assert_eq!(
+            fake.scan_changes(&mut index, &[(old, true), (new.clone(), true)]),
+            ["a.docx"]
+        );
+        let folder = index.list_folders().unwrap().remove(0);
+        let mut paths: Vec<_> = index
+            .file_stamps(folder.id)
+            .unwrap()
+            .into_iter()
+            .map(|stamp| PathBuf::from(stamp.path))
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [dir.path().join("eskisi/b.docx"), new.join("a.docx")]
+        );
+    }
+
+    #[test]
+    fn changed_paths_follow_the_same_rules_as_a_scan() {
+        let dir = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        write(outside.path(), "dis.docx", "metin");
+        let listed = dir.path().join(".ekli"); // kullanıcının seçtiği klasör gizli olabilir
+        for name in ["~$a.docx", ".gizli.docx", ".gizli/b.docx", "c.docx"] {
+            write(&listed, name, "metin");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), listed.join("bag")).unwrap();
+        let mut index = index_of(&[&listed]);
+
+        let changes: Vec<_> = [
+            "~$a.docx",
+            ".gizli.docx",
+            ".gizli",
+            ".gizli/b.docx",
+            "bag",
+            "bag/dis.docx",
+            "c.docx",
+        ]
+        .iter()
+        .map(|name| (listed.join(name), true))
+        .chain([(outside.path().join("dis.docx"), true)])
+        .collect();
+        assert_eq!(
+            Fake::default().scan_changes(&mut index, &changes),
+            ["c.docx"]
+        );
+        assert_eq!(names(&index), ["c.docx"]);
+    }
+
+    #[test]
+    fn changes_under_an_unavailable_folder_delete_nothing() {
+        let dir = TempDir::new().unwrap();
+        let usb = dir.path().join("usb");
+        write(&usb, "a.docx", "metin");
+        let mut index = index_of(&[&usb]);
+        let fake = Fake::default();
+        fake.scan(&mut index);
+
+        fs::rename(&usb, dir.path().join("cikarildi")).unwrap();
+        fake.scan_changes(&mut index, &[(usb.join("a.docx"), true), (usb, true)]);
+
+        assert_eq!(names(&index), ["a.docx"]);
+    }
+
+    /// Büyük/küçük harf ayırmayan disklerde (macOS, Windows) eski ad da dosyayı bulur.
+    #[test]
+    fn case_only_rename_does_not_leave_two_records() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "dava/a.docx", "metin");
+        let mut index = index_of(&[dir.path()]);
+        let fake = Fake::default();
+        fake.scan(&mut index);
+
+        let (old, new) = (dir.path().join("dava"), dir.path().join("DAVA"));
+        fs::rename(&old, &new).unwrap();
+        fs::rename(new.join("a.docx"), new.join("A.docx")).unwrap();
+        let changes = [
+            (old.join("a.docx"), true),
+            (old, true),
+            (new.join("A.docx"), true),
+            (new, true),
+        ];
+        fake.scan_changes(&mut index, &changes);
+
+        assert_eq!(names(&index), ["A.docx"]);
+        assert!(fake.scan(&mut index).1.is_empty());
+    }
+
+    #[test]
+    fn cancelled_changes_delete_nothing() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "a.docx", "metin");
+        let mut index = index_of(&[dir.path()]);
+        Fake::default().scan(&mut index);
+        fs::remove_file(dir.path().join("a.docx")).unwrap();
+
+        let changes = Changes::from([(dir.path().to_path_buf(), true)]);
+        let folders = index.list_folders().unwrap();
+        let done = scan_changes(&folders, &changes, &mut index, &AtomicBool::new(true)).unwrap();
+
+        assert!(!done);
+        assert_eq!(names(&index), ["a.docx"]);
+    }
+
+    /// walkdir 3, sınır verilmezse her düzey için bir klasörü açık tutar.
+    #[cfg(unix)]
+    #[test]
+    fn very_deep_tree_does_not_run_out_of_open_files() {
+        let dir = TempDir::new().unwrap();
+        let deep = "k/".repeat(300) + "a.docx";
+        write(dir.path(), &deep, "metin");
+        let mut index = index_of(&[dir.path()]);
+
+        Fake::default().scan(&mut index);
+
+        assert_eq!(names(&index), ["a.docx"]);
+    }
+
+    /// Gezinti sırası: her klasörde ada göre, alt klasör kendi sırasında.
+    #[test]
+    fn files_are_read_in_name_order() {
+        let dir = TempDir::new().unwrap();
+        for name in ["c.docx", "b/z.docx", "a.docx", "b/y.docx"] {
+            write(dir.path(), name, "metin");
+        }
+        let mut index = index_of(&[dir.path()]);
+        let fake = Fake::default();
+        let changes = [(dir.path().to_path_buf(), true)];
+        assert_eq!(
+            fake.scan_changes(&mut index, &changes),
+            ["a.docx", "y.docx", "z.docx", "c.docx"]
+        );
     }
 
     #[test]

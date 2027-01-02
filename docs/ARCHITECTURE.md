@@ -49,6 +49,14 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 - Dizin uygulamanın yerel veri klasöründe durur. Klasör macOS ve Linux'ta yalnızca kullanıcının kendisine açıktır (`0700`). Silinen metnin üstüne yazılır (`secure_delete`).
 - Okuyucuların sınırı: açılmış XML en çok 100 MiB, PDF metni en çok 50 milyon karakter. Aşan dosya `corrupt` olur.
 
+### Klasör izleme
+
+- Ekli klasörler `notify` ile izlenir. Bildirimden yalnızca "bu yola bak" sonucu çıkarılır; dosyanın eklendiğine, değiştiğine veya silindiğine tarama diske bakarak karar verir. Taşıma, eski yolun silinmesi ve yeni yolun okunmasıdır.
+- Bir yol, son bildiriminden 2 saniye sonra işlenir; art arda kayıtlar tek okumaya iner. İçine kopyalama süren klasör, kopyalama bitene kadar bekler.
+- İzlemeden gelen işler taramayla aynı kuyruğa ve aynı iş parçacığına girer, aynı kurallarla işlenir. Kullanıcının başlattığı tarama öne geçer: süren sessiz iş bırakılır, tam tarama onu da kapsar.
+- Yedek: 15 dakikada bir sessiz tam tarama yapılır. İşletim sisteminin bildirim kuyruğu taşarsa veya 10.000'den çok yol birikirse hemen yapılır.
+- Klasörlerin erişilebilirliği 30 saniyede bir denetlenir; geri gelen klasör yeniden izlenir ve taranır. İzleme kurulamayan klasör (izin, ağ sürücüsü, Linux'ta inotify sınırı) yalnızca yedek taramayla güncellenir.
+
 ## Güncelleme
 
 - `tauri-plugin-updater`; paketler ve `latest.json` GitHub Releases'te.
@@ -65,7 +73,8 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 | `index.rs` | SQLite şeması, yazma, arama |
 | `snippet.rs` | Eşleşen kelimelerin ve cümlelerin özgün metinde bulunması |
 | `scan.rs` | Klasör tarama ve değişiklik karşılaştırma |
-| `scanner.rs` | Arka plan taramasının yönetimi: başlatma, iptal, yeniden isteme, kapanış |
+| `scanner.rs` | Tek iş kuyruğu: görünür tarama, sessiz işler, iptal, kapanış |
+| `watcher.rs` | Klasör izleme: bildirimleri biriktirir, kuyruğa verir, yedek taramayı başlatır |
 | `commands.rs` | Arayüze açılan Tauri komutları |
 
 Uydurma test belgeleri `src-tauri/tests/fixtures/` içinde durur.
@@ -140,6 +149,10 @@ interface UnreadableFile {
 "Klasörde göster" bir Rust komutu değildir; arayüz `tauri-plugin-opener` eklentisinin `revealItemInDir` çağrısını `src/api.ts` üzerinden kullanır.
 
 Tarama sürerken Rust `scan-progress` olayını `ScanStatus` yüküyle yayar. Klasör seçme penceresi `tauri-plugin-dialog`, güncelleme `tauri-plugin-updater`, yeniden başlatma `tauri-plugin-process` ile arayüzden çağrılır.
+
+Dizindeki dosyalar değişince (ekleme, güncelleme, silme, klasör kaldırma) Rust yüksüz `index-changed` olayını yayar. Sık değişimde en çok saniyede bir yayılır; son değişiklik her zaman bildirilir. Tarama sürerken de gelir. Arayüz bu olayda açık aramayı ve listeleri yenileyebilir.
+
+Klasör izlemeden gelen işler ve 15 dakikalık yedek tarama sessizdir: durum `idle` kalır, ilerleme yayılmaz. Bu işler okunamayan dosya sayısını değiştirirse `idle` yüklü tek bir `scan-progress` yayılır. `scanning` yalnızca açılıştaki ve `scan_start` ile başlatılan taramada görülür.
 
 `scan_start` hemen döner ve tarama arka planda sürer; dönmeden önce durum `scanning` olur, tarama bitince `idle` yüklü bir `scan-progress` yayılır. Tarama sürerken yeniden çağrılırsa hata vermez; bu sırada eklenen klasör de taranır. Arayüz klasör ekledikten sonra `scan_start` çağırır. Ekli klasör varsa program açılışında tarama kendiliğinden başlar.
 
