@@ -202,6 +202,8 @@ const FAKE_DOCS: FakeDoc[] = [
       [4, "Toplanan delillere göre davacının kıdem ve ihbar tazminatına hak kazandığı sonucuna varılmıştır."],
       [5, "Manevi tazminat talebinin koşulları oluşmadığından bu kalemin reddine karar vermek gerekmiştir."],
       [6, "Hükmedilen tazminatın davalıdan alınarak davacıya verilmesine, fazlaya ilişkin talebin reddine karar verildi."],
+      [7, "Kıdem tazminatına fesih tarihinden, ihbar tazminatına dava tarihinden itibaren faiz işletilecektir."],
+      [9, "Tazminat hesabına ilişkin bilirkişi raporu denetime elverişli bulunmuştur."],
     ],
   },
   {
@@ -357,7 +359,7 @@ const HOUR = 3_600_000;
 let fakeSearches: RecentSearch[] = noHistory
   ? []
   : [
-      { query: "kıdem tazminatı", total: 8 },
+      { query: "kıdem tazminatı", total: 6 },
       { query: "zamanaşımı", total: 3 },
       { query: '"haklı neden"', total: 2 },
       { query: "fazla mesai", total: 3 },
