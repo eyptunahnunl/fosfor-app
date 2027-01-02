@@ -3,9 +3,11 @@ pub mod extract;
 pub mod index;
 pub mod normalize;
 pub mod ocr;
+pub mod ocr_queue;
 pub mod scan;
 pub mod scanner;
 pub mod snippet;
+pub mod straighten;
 pub mod watcher;
 
 use std::panic::{PanicHookInfo, set_hook};
@@ -60,7 +62,10 @@ pub fn run() {
             commands::clear_recent_searches,
             commands::recent_files,
             commands::index_summary,
-            commands::unsupported_summary
+            commands::unsupported_summary,
+            commands::ocr_status,
+            commands::ocr_pause,
+            commands::ocr_resume
         ])
         .build(tauri::generate_context!())
         .expect("Tauri uygulaması başlatılamadı")

@@ -1,6 +1,7 @@
 //! PDF okuyucusu. PDF'i C++ ile yazılmış pdfium kütüphanesi çözer; kütüphane
 //! derlemeye katılmaz, program açılınca yanındaki dosyadan yüklenir.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -120,6 +121,31 @@ fn page_text(
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect();
     Ok(Some(text))
+}
+
+/// Metni çıkmayan ama boş da olmayan sayfaların numaraları: OCR adayları. `with_text`
+/// metni zaten bilinen sayfalardır, onlara bakılmaz. Tamamen boş sayfa aday değildir.
+pub fn pages_without_text(path: &Path, with_text: &HashSet<u32>) -> Result<Vec<u32>, ExtractError> {
+    let pdfium = PDFIUM.get().and_then(Option::as_ref);
+    let pdfium = pdfium.ok_or(ExtractError::Io)?;
+    let pdfium = pdfium.lock().unwrap_or_else(PoisonError::into_inner);
+    let document = pdfium.load_pdf_from_file(path, None).map_err(pdf_error)?;
+
+    let mut numbers = Vec::new();
+    for (index, number) in (0..document.pages().len()).zip(1..) {
+        if with_text.contains(&number) {
+            continue;
+        }
+        // Bozuk sayfa atlanır; öbürleri okunabilir. Metin nesnesi burada yalnızca boşluktur.
+        let drawn = document.pages().get(index).is_ok_and(|page| {
+            let mut objects = page.objects().iter();
+            objects.any(|object| object.object_type() != PdfPageObjectType::Text)
+        });
+        if drawn {
+            numbers.push(number);
+        }
+    }
+    Ok(numbers)
 }
 
 /// Gri tonlu sayfa görüntüsü: nokta başına bir bayt, 0 siyah, 255 beyaz.

@@ -28,7 +28,9 @@ const LONGEST_RECENT_QUERY: usize = 200;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+const MIGRATIONS: &[&str] = &[
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+];
 
 /// - `files.unreadable_reason` boşsa (NULL) dosya dizinlenmiştir, doluysa okunamamıştır.
 /// - `*_fts` tabloları aramayı yapar. `content=''` metnin kopyasını saklamaz, yalnızca
@@ -139,6 +141,37 @@ CREATE TABLE unsupported (
 );
 ";
 
+/// OCR kuyruğu. Dizinde durduğu için program kapanıp açılınca kaldığı yerden sürer.
+/// - `ocr_files`: taranmış sayfası olup olmadığına bakılmış PDF'ler. Satırı olmayan veya
+///   `version`ı eski olan PDF'e yeniden bakılır. Dosya değişince satır silinir.
+/// - `ocr_files.attempts`: pdfium'a verilmeden önce artar, dönünce sıfırlanır. Program
+///   pdfium içinde çökerse artmış kalır.
+/// - `ocr_pages.state`: `waiting`, `done` (metni çıkmamış olabilir) veya `failed`.
+/// - `pages.scanned`: metin OCR'dan geldi.
+/// - PDF'te `position` sayfa numarasına eşitlenir: taranmış sayfa sonradan araya girer.
+///   Önce eksi sayılara taşınır, çünkü iki sayfa bir an bile aynı sırada olamaz.
+const SCHEMA_V6: &str = "
+CREATE TABLE ocr_files (
+    file_id  INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    version  INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE ocr_pages (
+    file_id INTEGER NOT NULL REFERENCES ocr_files(file_id) ON DELETE CASCADE,
+    number  INTEGER NOT NULL,
+    state   TEXT NOT NULL DEFAULT 'waiting',
+    PRIMARY KEY (file_id, number)
+) WITHOUT ROWID;
+CREATE TABLE ocr_settings (
+    id     INTEGER PRIMARY KEY CHECK (id = 1),
+    paused INTEGER NOT NULL
+);
+INSERT INTO ocr_settings VALUES (1, 0);
+ALTER TABLE pages ADD COLUMN scanned INTEGER NOT NULL DEFAULT 0;
+UPDATE pages SET position = -number WHERE kind = 'page' AND position <> number;
+UPDATE pages SET position = number WHERE position < 0;
+";
+
 #[derive(Debug)]
 pub enum IndexError {
     Database(rusqlite::Error),
@@ -223,6 +256,8 @@ pub struct SearchHit {
     pub match_count: usize,
     pub snippets: Vec<Snippet>,
     pub name_only: bool,
+    /// Belgenin en az bir sayfası OCR ile okundu.
+    pub scanned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -357,7 +392,12 @@ impl Index {
             )?;
             let mut add_text =
                 tx.prepare_cached("INSERT INTO pages_fts (rowid, text) VALUES (?1, ?2)")?;
-            for (position, page) in (1..).zip(pages) {
+            for (order, page) in (1..).zip(pages) {
+                // PDF'te metinsiz sayfa atlanır ama sırası boş kalır: OCR metni oraya yazılır.
+                let position = match page.place {
+                    Place::Page { number } => number,
+                    _ => order,
+                };
                 let (kind, number, name) = place_columns(&page.place);
                 let page_id =
                     add_page.insert(params![file_id, position, kind, number, name, page.text])?;
@@ -426,7 +466,9 @@ impl Index {
         let mut text_matches = self.text_matches(&terms)?;
 
         let mut statement = self.conn.prepare_cached(
-            "SELECT id, path, name, kind, modified_ms FROM files WHERE ?1 IS NULL OR kind = ?1",
+            "SELECT id, path, name, kind, modified_ms,
+                    EXISTS (SELECT 1 FROM pages WHERE file_id = files.id AND scanned)
+             FROM files WHERE ?1 IS NULL OR kind = ?1",
         )?;
         let mut rows = statement.query([kind.map(doc_kind_name)])?;
         while let Some(row) = rows.next()? {
@@ -441,6 +483,7 @@ impl Index {
                     match_count: 0,
                     snippets: Vec::new(),
                     name_only: !text_matches.contains_key(&file_id),
+                    scanned: row.get(5)?,
                 });
             }
         }
@@ -463,11 +506,12 @@ impl Index {
             let Some(found) = text_matches.remove(&hit.file_id) else {
                 continue;
             };
-            for page in self.load_pages(found.page_ids)? {
+            for (page, scanned) in self.load_pages(found.page_ids)? {
                 let matches = find_matches(&page.text, &terms);
                 hit.match_count += matches.len();
                 let room = SEARCH_SNIPPETS - hit.snippets.len();
-                hit.snippets.extend(snippets(&page, &matches, room));
+                hit.snippets
+                    .extend(snippets(&page, &matches, scanned, room));
             }
         }
         Ok(result)
@@ -477,7 +521,7 @@ impl Index {
     pub fn preview(&self, file_id: i64, query: &str) -> Result<Vec<Snippet>, IndexError> {
         let terms = parse_query(query);
         let mut statement = self.conn.prepare_cached(
-            "SELECT kind, number, name, text FROM pages WHERE file_id = ?1 ORDER BY position",
+            "SELECT kind, number, name, text, scanned FROM pages WHERE file_id = ?1 ORDER BY position",
         )?;
         let mut rows = statement.query([file_id])?;
 
@@ -488,7 +532,8 @@ impl Index {
             if room == 0 {
                 break;
             }
-            result.extend(snippets(&page, &find_matches(&page.text, &terms), room));
+            let matches = find_matches(&page.text, &terms);
+            result.extend(snippets(&page, &matches, row.get(4)?, room));
         }
         Ok(result)
     }
@@ -544,16 +589,22 @@ impl Index {
         Ok(files)
     }
 
-    fn load_pages(&self, ids: Vec<i64>) -> Result<Vec<Page>, IndexError> {
-        let mut statement = self
-            .conn
-            .prepare_cached("SELECT kind, number, name, text, position FROM pages WHERE id = ?1")?;
-        let mut pages: Vec<(u32, Page)> = Vec::new();
+    /// Sayfalar ve OCR ile okunup okunmadıkları.
+    fn load_pages(&self, ids: Vec<i64>) -> Result<Vec<(Page, bool)>, IndexError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT kind, number, name, text, position, scanned FROM pages WHERE id = ?1",
+        )?;
+        let mut pages: Vec<(u32, Page, bool)> = Vec::new();
         for id in ids {
-            pages.push(statement.query_row([id], |row| Ok((row.get(4)?, read_page(row)?)))?);
+            pages.push(
+                statement.query_row([id], |row| Ok((row.get(4)?, read_page(row)?, row.get(5)?)))?,
+            );
         }
-        pages.sort_by_key(|(position, _)| *position);
-        Ok(pages.into_iter().map(|(_, page)| page).collect())
+        pages.sort_by_key(|(position, _, _)| *position);
+        Ok(pages
+            .into_iter()
+            .map(|(_, page, scanned)| (page, scanned))
+            .collect())
     }
 }
 
@@ -615,6 +666,8 @@ fn replace_file(
     )?;
 
     tx.execute("DELETE FROM pages WHERE file_id = ?1", [id])?;
+    // Değişen dosyanın taranmış sayfaları yeniden belirlenir.
+    tx.execute("DELETE FROM ocr_files WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM names_fts WHERE rowid = ?1", [id])?;
     tx.execute(
         "INSERT INTO names_fts (rowid, name) VALUES (?1, ?2)",
@@ -701,6 +754,7 @@ fn reason_name(reason: ExtractError) -> &'static str {
         ExtractError::NoText => "no_text",
         ExtractError::Io => "io",
         ExtractError::OnlineOnly => "online_only",
+        ExtractError::OcrFailed => "ocr_failed",
     }
 }
 
@@ -1019,6 +1073,290 @@ impl Index {
             .collect::<Result<_, _>>()?;
         Ok(counts)
     }
+}
+
+/// Taranmış sayfası okunacak bir PDF.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScannedFile {
+    pub id: i64,
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: i64,
+}
+
+/// Kuyruktaki belge ve sayfa sayıları.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OcrCounts {
+    pub files_done: u64,
+    pub files_waiting: u64,
+    pub pages_done: u64,
+    pub pages_waiting: u64,
+}
+
+/// Bir sayfanın OCR sonucu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OcrPage {
+    /// Metin boş olabilir: sayfada yazı yok.
+    Read(String),
+    Failed,
+}
+
+/// Hiç sayfası okunamamış belgede bu kadar hatadan sonra kalan sayfalar denenmez.
+const MAX_FAILED_PAGES: u64 = 5;
+/// Program bir belgeyi çizerken bu kadar kez kapandıysa belge bir daha denenmez. Bir kez
+/// kapanmak elektrik kesintisi de olabilir.
+const MAX_ATTEMPTS: u64 = 2;
+
+// OCR kuyruğunun sorguları.
+impl Index {
+    /// Taranmış sayfası olup olmadığına henüz bakılmamış PDF'ler, en yeni belge başta.
+    /// Şifreli, bozuk veya erişilemeyen dosyalar alınmaz.
+    pub fn ocr_candidates(&self, version: u32) -> Result<Vec<ScannedFile>, IndexError> {
+        self.scanned_files(
+            "SELECT files.id, path, size, modified_ms
+             FROM files LEFT JOIN ocr_files ON ocr_files.file_id = files.id
+             WHERE kind = 'pdf'
+               AND coalesce(unreadable_reason, 'no_text') IN ('no_text', 'ocr_failed')
+               AND coalesce(version, 0) <> ?1
+             ORDER BY modified_ms DESC, files.id",
+            version,
+        )
+    }
+
+    /// Okunmayı bekleyen sayfası olan belgeler, en yenisi başta.
+    pub fn ocr_waiting_files(&self, version: u32) -> Result<Vec<ScannedFile>, IndexError> {
+        self.scanned_files(
+            "SELECT id, path, size, modified_ms FROM files
+             WHERE id IN (SELECT file_id FROM ocr_pages JOIN ocr_files USING (file_id)
+                          WHERE state = 'waiting' AND version = ?1)
+             ORDER BY modified_ms DESC, id",
+            version,
+        )
+    }
+
+    fn scanned_files(&self, sql: &str, version: u32) -> Result<Vec<ScannedFile>, IndexError> {
+        let mut statement = self.conn.prepare(sql)?;
+        let files = statement
+            .query_map([version], |row| {
+                Ok(ScannedFile {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    size: row.get(2)?,
+                    modified_ms: row.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(files)
+    }
+
+    /// Belgenin `after` numarasından sonra bekleyen ilk sayfası.
+    pub fn ocr_next_page(&self, file_id: i64, after: u32) -> Result<Option<u32>, IndexError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT min(number) FROM ocr_pages
+             WHERE file_id = ?1 AND state = 'waiting' AND number > ?2",
+        )?;
+        Ok(statement.query_row([file_id, i64::from(after)], |row| row.get(0))?)
+    }
+
+    /// Metni PDF'in kendisinden gelen sayfalar.
+    pub fn text_pages(&self, file_id: i64) -> Result<HashSet<u32>, IndexError> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT number FROM pages WHERE file_id = ?1 AND NOT scanned")?;
+        let numbers = statement
+            .query_map([file_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(numbers)
+    }
+
+    /// Belge pdfium'a verilmeden önce çağrılır. Dönünce `ocr_pdf_done` çağrılmalıdır.
+    pub fn ocr_pdf_begin(&self, file_id: i64) -> Result<(), IndexError> {
+        self.conn.execute(
+            "INSERT INTO ocr_files (file_id, attempts) VALUES (?1, 1)
+             ON CONFLICT (file_id) DO UPDATE SET attempts = attempts + 1",
+            [file_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn ocr_pdf_done(&self, file_id: i64) -> Result<(), IndexError> {
+        self.conn.execute(
+            "UPDATE ocr_files SET attempts = 0 WHERE file_id = ?1",
+            [file_id],
+        )?;
+        Ok(())
+    }
+
+    /// Programı üst üste çökerten belgelerin kalan sayfalarından vazgeçer. OCR başlarken
+    /// çağrılır.
+    pub fn ocr_give_up_crashing(&mut self, version: u32) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        let crashing: Vec<i64> = tx
+            .prepare("SELECT file_id FROM ocr_files WHERE attempts >= ?1")?
+            .query_map([MAX_ATTEMPTS], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for &id in &crashing {
+            tx.execute(
+                "UPDATE ocr_files SET attempts = 0, version = ?2 WHERE file_id = ?1",
+                params![id, version],
+            )?;
+            fail_waiting_pages(&tx, id)?;
+            finish_ocr(&tx, id)?;
+        }
+        tx.commit()?;
+        if !crashing.is_empty() {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Belgenin okunacak sayfalarını kuyruğa yazar. Önceki sürümün okuduğu metin, yenisi
+    /// gelene kadar aranabilir kalır.
+    pub fn set_ocr_pages(
+        &mut self,
+        file_id: i64,
+        version: u32,
+        numbers: &[u32],
+    ) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM ocr_pages WHERE file_id = ?1", [file_id])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO ocr_files (file_id, version) VALUES (?1, ?2)",
+            params![file_id, version],
+        )?;
+        for number in numbers {
+            tx.execute(
+                "INSERT INTO ocr_pages (file_id, number) VALUES (?1, ?2)",
+                params![file_id, number],
+            )?;
+        }
+        let finished = finish_ocr(&tx, file_id)?;
+        tx.commit()?;
+        if finished {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Sayfanın sonucunu yazar; metin hemen aranabilir olur. `on_change`, sayfa başına değil
+    /// belge bitince çağrılır: arayüz saatlerce her saniye yenilenmesin.
+    pub fn save_ocr_page(
+        &mut self,
+        file_id: i64,
+        number: u32,
+        result: &OcrPage,
+    ) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        let state = match result {
+            OcrPage::Read(_) => "done",
+            OcrPage::Failed => "failed",
+        };
+        tx.execute(
+            "UPDATE ocr_pages SET state = ?3 WHERE file_id = ?1 AND number = ?2",
+            params![file_id, number, state],
+        )?;
+        tx.execute(
+            "DELETE FROM pages WHERE file_id = ?1 AND number = ?2 AND scanned",
+            params![file_id, number],
+        )?;
+        match result {
+            OcrPage::Read(text) if !text.is_empty() => {
+                tx.execute(
+                    "INSERT INTO pages (file_id, position, kind, number, text, scanned)
+                     VALUES (?1, ?2, 'page', ?2, ?3, 1)",
+                    params![file_id, number, text],
+                )?;
+                tx.execute(
+                    "INSERT INTO pages_fts (rowid, text) VALUES (?1, ?2)",
+                    params![tx.last_insert_rowid(), searchable(text)],
+                )?;
+                // Artık okunabilen bir belgedir.
+                tx.execute(
+                    "UPDATE files SET unreadable_reason = NULL WHERE id = ?1",
+                    [file_id],
+                )?;
+            }
+            OcrPage::Read(_) => {}
+            OcrPage::Failed => {
+                let (failed, done): (u64, u64) = tx.query_row(
+                    "SELECT count(*) FILTER (WHERE state = 'failed'),
+                            count(*) FILTER (WHERE state = 'done')
+                     FROM ocr_pages WHERE file_id = ?1",
+                    [file_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                if done == 0 && failed >= MAX_FAILED_PAGES {
+                    fail_waiting_pages(&tx, file_id)?;
+                }
+            }
+        }
+        let finished = finish_ocr(&tx, file_id)?;
+        tx.commit()?;
+        if finished {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// `ocr_files`ta olup taranmış sayfası bulunmayan PDF'ler sayılmaz.
+    pub fn ocr_counts(&self) -> Result<OcrCounts, IndexError> {
+        let counts = self.conn.query_row(
+            "SELECT count(*), count(*) FILTER (WHERE waiting > 0),
+                    coalesce(sum(pages), 0), coalesce(sum(waiting), 0)
+             FROM (SELECT count(*) AS pages, sum(state = 'waiting') AS waiting
+                   FROM ocr_pages GROUP BY file_id)",
+            [],
+            |row| {
+                let (files, files_waiting): (u64, u64) = (row.get(0)?, row.get(1)?);
+                let (pages, pages_waiting): (u64, u64) = (row.get(2)?, row.get(3)?);
+                Ok(OcrCounts {
+                    files_done: files - files_waiting,
+                    files_waiting,
+                    pages_done: pages - pages_waiting,
+                    pages_waiting,
+                })
+            },
+        )?;
+        Ok(counts)
+    }
+
+    pub fn ocr_paused(&self) -> Result<bool, IndexError> {
+        let paused = self
+            .conn
+            .query_row("SELECT paused FROM ocr_settings", [], |row| row.get(0))?;
+        Ok(paused)
+    }
+
+    pub fn set_ocr_paused(&self, paused: bool) -> Result<(), IndexError> {
+        self.conn
+            .execute("UPDATE ocr_settings SET paused = ?1", [paused])?;
+        Ok(())
+    }
+}
+
+fn fail_waiting_pages(tx: &Transaction, file_id: i64) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE ocr_pages SET state = 'failed' WHERE file_id = ?1 AND state = 'waiting'",
+        [file_id],
+    )
+}
+
+/// Bekleyen sayfa kalmadıysa `true` döner. Belgeden hiç metin çıkmadıysa nedenini yazar.
+fn finish_ocr(tx: &Transaction, file_id: i64) -> rusqlite::Result<bool> {
+    let waiting: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ocr_pages WHERE file_id = ?1 AND state = 'waiting')",
+        [file_id],
+        |row| row.get(0),
+    )?;
+    if waiting {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE files SET unreadable_reason = ?2
+         WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM pages WHERE file_id = ?1)",
+        params![file_id, reason_name(ExtractError::OcrFailed)],
+    )?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1877,5 +2215,217 @@ mod tests {
         let snippet = &hits[0].snippets[0];
         assert_eq!(snippet.place, Place::Page { number: 2 });
         assert!(snippet.text.contains("işçilik alacağı hesaplanmıştır."));
+    }
+
+    fn add_pdf(index: &mut Index, folder: i64, path: &str) -> i64 {
+        let info = FileInfo {
+            kind: DocKind::Pdf,
+            ..file(folder, path)
+        };
+        index.save_unreadable(&info, ExtractError::NoText).unwrap()
+    }
+
+    fn read(text: &str) -> OcrPage {
+        OcrPage::Read(text.to_string())
+    }
+
+    fn reason(index: &Index, id: i64) -> Option<String> {
+        let files = index.list_unreadable().unwrap();
+        files
+            .into_iter()
+            .find(|f| f.file_id == id)
+            .map(|f| f.reason)
+    }
+
+    #[test]
+    fn scanned_pages_become_searchable_one_by_one() {
+        let (mut index, folder) = index_with_folder();
+        let id = add_pdf(&mut index, folder, "/belgeler/a.pdf");
+        assert_eq!(index.ocr_candidates(1).unwrap()[0].id, id);
+        index.set_ocr_pages(id, 1, &[1, 2, 3]).unwrap();
+        assert!(index.ocr_candidates(1).unwrap().is_empty());
+        assert_eq!(reason(&index, id).as_deref(), Some("no_text"));
+
+        index.save_ocr_page(id, 1, &OcrPage::Failed).unwrap();
+        index
+            .save_ocr_page(id, 2, &read("Kira Sözleşmesi"))
+            .unwrap();
+        assert_eq!(reason(&index, id), None);
+        assert_eq!(index.ocr_next_page(id, 0).unwrap(), Some(3));
+        let counts = index.ocr_counts().unwrap();
+        assert_eq!((counts.files_waiting, counts.pages_waiting), (1, 1));
+        index.save_ocr_page(id, 3, &read("")).unwrap();
+        let counts = index.ocr_counts().unwrap();
+        assert_eq!((counts.files_done, counts.pages_done), (1, 3));
+        assert!(index.ocr_waiting_files(1).unwrap().is_empty());
+
+        let hit = &index.search("sozlesme", None, 10).unwrap().hits[0];
+        assert!(hit.scanned && hit.snippets[0].scanned && !hit.name_only);
+        assert_eq!(hit.snippets[0].place, Place::Page { number: 2 });
+        assert!(index.preview(id, "kira").unwrap()[0].scanned);
+
+        // Dosya değişince kuyruk ve metin sıfırlanır; klasör silinince hiçbir şey kalmaz.
+        add_pdf(&mut index, folder, "/belgeler/a.pdf");
+        assert_eq!(index.ocr_counts().unwrap(), OcrCounts::default());
+        assert_eq!(index.ocr_candidates(1).unwrap().len(), 1);
+        index.set_ocr_pages(id, 1, &[1]).unwrap();
+        index.save_ocr_page(id, 1, &read("kira")).unwrap();
+        index.remove_folder(folder).unwrap();
+        assert_eq!(row_counts(&index), [0, 0, 0, 0]);
+        assert_eq!(index.ocr_counts().unwrap(), OcrCounts::default());
+    }
+
+    #[test]
+    fn only_readable_or_textless_pdfs_are_candidates() {
+        let (mut index, folder) = index_with_folder();
+        let pdf = |path| FileInfo {
+            kind: DocKind::Pdf,
+            ..file(folder, path)
+        };
+        index
+            .save_pages(&file(folder, "/belgeler/a.docx"), &pages(&["kira"]))
+            .unwrap();
+        index
+            .save_unreadable(&pdf("/belgeler/b.pdf"), ExtractError::Encrypted)
+            .unwrap();
+        index
+            .save_unreadable(&pdf("/belgeler/c.pdf"), ExtractError::Corrupt)
+            .unwrap();
+        index
+            .save_unreadable(&pdf("/belgeler/d.pdf"), ExtractError::OnlineOnly)
+            .unwrap();
+        let mixed = index
+            .save_pages(&pdf("/belgeler/e.pdf"), &pages(&["kira"]))
+            .unwrap();
+        let found = index.ocr_candidates(1).unwrap();
+        assert_eq!(found.iter().map(|f| f.id).collect::<Vec<_>>(), [mixed]);
+        assert_eq!(index.text_pages(mixed).unwrap(), HashSet::from([1]));
+        // Taranmış sayfası olmayan belge sayılara girmez ve okunabilir kalır.
+        index.set_ocr_pages(mixed, 1, &[]).unwrap();
+        assert_eq!(index.ocr_counts().unwrap(), OcrCounts::default());
+        assert_eq!(reason(&index, mixed), None);
+    }
+
+    #[test]
+    fn documents_without_any_text_say_so() {
+        let (mut index, folder) = index_with_folder();
+        let blank = add_pdf(&mut index, folder, "/belgeler/a.pdf");
+        index.set_ocr_pages(blank, 1, &[1]).unwrap();
+        index.save_ocr_page(blank, 1, &read("")).unwrap();
+        assert_eq!(reason(&index, blank).as_deref(), Some("ocr_failed"));
+
+        // Her sayfası hata veren uzun belgeden erken vazgeçilir.
+        let broken = add_pdf(&mut index, folder, "/belgeler/b.pdf");
+        let numbers: Vec<u32> = (1..=100).collect();
+        index.set_ocr_pages(broken, 1, &numbers).unwrap();
+        for number in 1..=5 {
+            assert!(index.ocr_next_page(broken, 0).unwrap().is_some());
+            index
+                .save_ocr_page(broken, number, &OcrPage::Failed)
+                .unwrap();
+        }
+        assert_eq!(index.ocr_next_page(broken, 0).unwrap(), None);
+        assert_eq!(reason(&index, broken).as_deref(), Some("ocr_failed"));
+    }
+
+    #[test]
+    fn document_that_keeps_crashing_the_program_is_given_up() {
+        let (mut index, folder) = index_with_folder();
+        let id = add_pdf(&mut index, folder, "/belgeler/a.pdf");
+        index.set_ocr_pages(id, 1, &[1, 2]).unwrap();
+        index.save_ocr_page(id, 1, &read("kira")).unwrap();
+        // Bir kez yarıda kalmak (elektrik kesintisi) yetmez.
+        index.ocr_pdf_begin(id).unwrap();
+        index.ocr_give_up_crashing(1).unwrap();
+        assert_eq!(index.ocr_next_page(id, 0).unwrap(), Some(2));
+        index.ocr_pdf_begin(id).unwrap();
+        index.ocr_give_up_crashing(1).unwrap();
+        assert_eq!(index.ocr_next_page(id, 0).unwrap(), None);
+        assert_eq!(matching_texts(&index, "kira"), ["kira"]);
+
+        // Sayfaları daha listelenirken çökerten belge.
+        let id = add_pdf(&mut index, folder, "/belgeler/b.pdf");
+        for _ in 0..2 {
+            index.ocr_pdf_begin(id).unwrap();
+        }
+        assert_eq!(index.ocr_candidates(1).unwrap().len(), 1);
+        index.ocr_give_up_crashing(1).unwrap();
+        assert!(index.ocr_candidates(1).unwrap().is_empty());
+        assert_eq!(reason(&index, id).as_deref(), Some("ocr_failed"));
+    }
+
+    #[test]
+    fn new_ocr_version_reads_again_and_keeps_the_old_text_meanwhile() {
+        let (mut index, folder) = index_with_folder();
+        let id = add_pdf(&mut index, folder, "/belgeler/a.pdf");
+        index.set_ocr_pages(id, 1, &[1]).unwrap();
+        index.save_ocr_page(id, 1, &read("eski")).unwrap();
+
+        assert_eq!(index.ocr_candidates(2).unwrap().len(), 1);
+        assert!(index.text_pages(id).unwrap().is_empty());
+        index.set_ocr_pages(id, 2, &[1]).unwrap();
+        assert_eq!(matching_texts(&index, "eski"), ["eski"]);
+        index.save_ocr_page(id, 1, &read("yeni")).unwrap();
+        assert!(matching_texts(&index, "eski").is_empty());
+        assert_eq!(matching_texts(&index, "yeni"), ["yeni"]);
+    }
+
+    #[test]
+    fn scanned_page_takes_its_place_between_text_pages() {
+        let page = |number, text: &str| Page {
+            place: Place::Page { number },
+            text: text.to_string(),
+        };
+        let (mut index, folder) = index_with_folder();
+        let info = FileInfo {
+            kind: DocKind::Pdf,
+            ..file(folder, "/belgeler/a.pdf")
+        };
+        let id = index
+            .save_pages(&info, &[page(1, "kira"), page(3, "kira")])
+            .unwrap();
+        index.set_ocr_pages(id, 1, &[2]).unwrap();
+        index.save_ocr_page(id, 2, &read("kira")).unwrap();
+        let numbers = [1, 2, 3].map(|number| Place::Page { number });
+        assert_eq!(places(&index.preview(id, "kira").unwrap()), numbers);
+        let hits = index.search("kira", None, 10).unwrap().hits;
+        assert_eq!(places(&hits[0].snippets), numbers);
+    }
+
+    /// Ara sürümlerde PDF sayfasının sırası boş sayfalar atlanarak verilmişti.
+    #[test]
+    fn version_5_pdf_positions_become_page_numbers() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 5;
+             INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO files VALUES
+                (5, 1, '/belgeler/a.pdf', 'a.pdf', 'pdf', 10, 1000, 1, NULL),
+                (6, 1, '/belgeler/b.pdf', 'b.pdf', 'pdf', 10, 1000, 1, 'no_text');
+             INSERT INTO pages (id, file_id, position, kind, number, text) VALUES
+                (7, 5, 1, 'page', 2, 'kira iki'), (8, 5, 2, 'page', 3, 'kira üç');
+             INSERT INTO pages_fts (rowid, text) VALUES (7, 'kira iki'), (8, 'kira uc');",
+        )
+        .unwrap();
+        let mut index = Index::prepare(conn).unwrap();
+
+        // Eski dizindeki taranmış belgeler yeniden taranmadan kuyruğa girer.
+        assert_eq!(index.ocr_candidates(1).unwrap().len(), 2);
+        index.set_ocr_pages(5, 1, &[1]).unwrap();
+        index.save_ocr_page(5, 1, &read("kira bir")).unwrap();
+        let numbers = [1, 2, 3].map(|number| Place::Page { number });
+        assert_eq!(places(&index.preview(5, "kira").unwrap()), numbers);
+    }
+
+    #[test]
+    fn pause_is_remembered() {
+        let index = Index::open_in_memory().unwrap();
+        assert!(!index.ocr_paused().unwrap());
+        index.set_ocr_paused(true).unwrap();
+        let index = Index::prepare(index.conn).unwrap();
+        assert!(index.ocr_paused().unwrap());
     }
 }

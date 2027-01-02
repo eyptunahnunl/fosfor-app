@@ -28,6 +28,8 @@ pub struct Snippet {
     pub text: String,
     pub highlights: Vec<Highlight>,
     pub place: Place,
+    /// Metin OCR ile okundu; harf hatası olabilir.
+    pub scanned: bool,
 }
 
 /// Terimlerin metinde geçtiği yerler, baştan sona ve çakışmadan. Ön ek eşleşmesinde
@@ -113,7 +115,13 @@ fn split_words(text: &str) -> Vec<Word> {
 }
 
 /// Eşleşmelerin geçtiği cümleler, en çok `limit` tane. Aynı cümledekiler tek parçada toplanır.
-pub fn snippets(page: &Page, matches: &[Range<usize>], limit: usize) -> Vec<Snippet> {
+/// `scanned`: sayfa OCR ile mi okundu?
+pub fn snippets(
+    page: &Page,
+    matches: &[Range<usize>],
+    scanned: bool,
+    limit: usize,
+) -> Vec<Snippet> {
     let text = page.text.as_str();
     let mut result = Vec::new();
     let mut rest = matches;
@@ -140,6 +148,7 @@ pub fn snippets(page: &Page, matches: &[Range<usize>], limit: usize) -> Vec<Snip
                 })
                 .collect(),
             place: page.place.clone(),
+            scanned,
         });
         previous_end = range.end;
         rest = after;
@@ -254,7 +263,7 @@ mod tests {
 
     fn run(text: &str, query: &str) -> Vec<Snippet> {
         let matches = find_matches(text, &parse_query(query));
-        snippets(&page(text), &matches, usize::MAX)
+        snippets(&page(text), &matches, false, usize::MAX)
     }
 
     /// Vurguları arayüzün yaptığı gibi, UTF-16 birimleriyle keser.
@@ -315,7 +324,7 @@ mod tests {
         assert_eq!(highlighted(&found[1]), ["kira"]);
 
         let matches = find_matches(text, &parse_query("kira"));
-        assert_eq!(snippets(&page(text), &matches, 1).len(), 1);
+        assert_eq!(snippets(&page(text), &matches, false, 1).len(), 1);
     }
 
     #[test]

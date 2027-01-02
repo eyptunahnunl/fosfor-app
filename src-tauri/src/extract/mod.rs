@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-pub use pdf::{PageImage, init_pdfium, render_pdf_page};
+pub use pdf::{PageImage, init_pdfium, pages_without_text, render_pdf_page};
 
 /// Belgenin aranabilir bir parçası.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +52,9 @@ pub enum ExtractError {
     /// Yalnızca bulutta duran dosya (OneDrive, iCloud). Tarama bunu okuyuculara vermeden
     /// belirler; dosyayı açmak indirme başlatırdı.
     OnlineOnly,
+    /// Taranmış sayfalarından OCR ile de metin çıkmadı. Bunu okuyucular değil OCR kuyruğu
+    /// belirler; `NoText` ise "metni yok, OCR sırası gelmedi" demektir.
+    OcrFailed,
 }
 
 /// Bu `From` sayesinde `?`, `io::Error` değerini kendiliğinden `ExtractError`a çevirir.
@@ -142,10 +145,11 @@ mod tests {
             ExtractError::NoText,
             ExtractError::Io,
             ExtractError::OnlineOnly,
+            ExtractError::OcrFailed,
         ];
         assert_eq!(
             serde_json::to_string(&all).unwrap(),
-            r#"["encrypted","corrupt","no_text","io","online_only"]"#
+            r#"["encrypted","corrupt","no_text","io","online_only","ocr_failed"]"#
         );
     }
 }

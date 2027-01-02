@@ -5,7 +5,7 @@
 //!
 //! Bütün okumalar tek kuyruktan ve tek iş parçacığından geçer. Kullanıcının beklediği
 //! tarama görünürdür; klasör izlemeden gelen işler ve yedek tarama sessizdir, durum
-//! `Idle` kalır.
+//! `Idle` kalır. En sonda, başka iş yokken taranmış belgeler okunur (OCR).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +41,9 @@ pub enum Work {
     Full,
     /// Yalnızca bu yollar.
     Changes(Changes),
+    /// Taranmış sayfaları okuma (OCR). Saatler sürebilir; başka iş gelince hemen bırakılır,
+    /// o iş bitince kaldığı yerden sürer.
+    Scans,
 }
 
 /// Bir işi baştan sona yapar ve dizindeki okunamayan dosya sayısını döner.
@@ -72,6 +75,10 @@ struct Control {
     running: bool,
     /// Şu an yapılan iş görünür tarama mı?
     visible: bool,
+    /// Şu an yapılan iş OCR mı?
+    reading_scans: bool,
+    /// OCR var mı? Varsa her taramadan sonra kuyruğa girer.
+    ocr: bool,
     queue: Queue,
     /// `while_paused` içindeyiz; yeni iş başlatılmaz, kuyrukta bekler.
     paused: bool,
@@ -86,11 +93,12 @@ struct Queue {
     /// Tam taramayı kullanıcı mı bekliyor?
     visible: bool,
     changes: Changes,
+    scans: bool,
 }
 
 impl Queue {
     fn is_empty(&self) -> bool {
-        !self.full && self.changes.is_empty()
+        !self.full && self.changes.is_empty() && !self.scans
     }
 
     /// Sıradaki iş ve görünür olup olmadığı. Tam tarama, bekleyen tek tek yolları da kapsar.
@@ -99,10 +107,12 @@ impl Queue {
         let queue = std::mem::take(self);
         if queue.full {
             Some((Work::Full, queue.visible))
-        } else if queue.changes.is_empty() {
-            None
-        } else {
+        } else if !queue.changes.is_empty() {
             Some((Work::Changes(queue.changes), false))
+        } else if queue.scans {
+            Some((Work::Scans, false))
+        } else {
+            None
         }
     }
 
@@ -117,6 +127,7 @@ impl Queue {
                     *self.changes.entry(path).or_default() |= deep;
                 }
             }
+            Work::Scans => self.scans = true,
         }
     }
 }
@@ -143,6 +154,8 @@ impl Scanner {
                     },
                     running: false,
                     visible: false,
+                    reading_scans: false,
+                    ocr: false,
                     queue: Queue::default(),
                     paused: false,
                     closing: false,
@@ -187,10 +200,38 @@ impl Scanner {
         self.enqueue_quietly(Work::Full);
     }
 
+    /// Bundan sonra her taramanın ardından taranmış belgeler de okunur.
+    pub fn enable_ocr(&self) {
+        self.shared.lock().ocr = true;
+    }
+
+    /// Taranmış belgeleri okumayı başlatır; başka iş varsa sırasını bekler.
+    pub fn read_scans(&self) {
+        if self.shared.lock().ocr {
+            self.enqueue_quietly(Work::Scans);
+        }
+    }
+
+    pub fn is_reading_scans(&self) -> bool {
+        self.shared.lock().reading_scans
+    }
+
+    /// Süren OCR'ı yarıda bıraktırır. İş kuyruğa geri döner; yeniden başlayınca durup
+    /// durmayacağına kendisi bakar (duraklatma dizinde yazılıdır).
+    pub fn interrupt_scans(&self) {
+        let control = self.shared.lock();
+        if control.reading_scans {
+            self.shared.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn enqueue_quietly(&self, work: Work) {
         let mut control = self.shared.lock();
         if control.closing {
             return;
+        }
+        if control.reading_scans && work != Work::Scans {
+            self.shared.cancel.store(true, Ordering::Relaxed);
         }
         control.queue.add(work, false);
         if let Err(error) = self.launch(&mut control) {
@@ -309,6 +350,7 @@ impl Shared {
                 break;
             };
             control.visible = visible;
+            control.reading_scans = work == Work::Scans;
             self.cancel.store(false, Ordering::Relaxed);
             if visible {
                 self.begin(&mut control);
@@ -320,6 +362,8 @@ impl Shared {
                 (self.job)(&work, &self.cancel, &mut |progress| {
                     if visible {
                         self.report(progress);
+                    } else if work == Work::Scans {
+                        self.report_unreadable(progress.unreadable);
                     }
                 })
             }))
@@ -327,8 +371,11 @@ impl Shared {
 
             control = self.lock();
             control.visible = false;
+            control.reading_scans = false;
             if self.cancel.load(Ordering::Relaxed) {
                 control.queue.add(work, visible); // yarım kaldı
+            } else if control.ocr && work != Work::Scans {
+                control.queue.add(Work::Scans, false);
             }
             let before = control.status.unreadable;
             match result {
@@ -349,6 +396,15 @@ impl Shared {
         }
         control.running = false;
         self.changed.notify_all();
+    }
+
+    /// OCR uzun sürer; okunan belgeler bitmesi beklenmeden sayıdan düşer.
+    fn report_unreadable(&self, unreadable: u64) {
+        let mut control = self.lock();
+        if control.status.state == ScanState::Idle && control.status.unreadable != unreadable {
+            control.status.unreadable = unreadable;
+            (self.notify)(control.status);
+        }
     }
 
     fn report(&self, progress: Progress) {
@@ -686,5 +742,57 @@ mod tests {
             serde_json::to_value(status).unwrap(),
             serde_json::json!({ "state": "scanning", "done": 1, "total": 2, "unreadable": 3 })
         );
+    }
+
+    #[test]
+    fn scans_are_read_after_everything_else_and_give_way() {
+        let fake = fake();
+        fake.scanner.read_scans(); // OCR yokken bir şey yapmaz
+        fake.assert_not_started();
+
+        fake.scanner.enable_ocr();
+        fake.scanner.start().unwrap();
+        assert_eq!(fake.wait_start(), Work::Full);
+        fake.finish.send(Ok(2)).unwrap();
+        assert_eq!(fake.wait_idle().unreadable, 2);
+        assert_eq!(fake.wait_start(), Work::Scans);
+        assert!(fake.scanner.is_reading_scans());
+        assert_eq!(fake.scanner.status().state, ScanState::Idle);
+
+        // İzlemeden gelen iş OCR'ı beklemez; OCR sonra sürer.
+        let changes = Changes::from([("/a".into(), false)]);
+        fake.scanner.submit(changes.clone());
+        assert_eq!(fake.wait_start(), Work::Changes(changes));
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 1);
+        fake.finish.send(Ok(2)).unwrap();
+        assert_eq!(fake.wait_start(), Work::Scans);
+
+        // Görünür tarama da.
+        fake.scanner.start().unwrap();
+        assert_eq!(fake.scanner.status().state, ScanState::Scanning);
+        assert_eq!(fake.wait_start(), Work::Full);
+        fake.finish.send(Ok(2)).unwrap();
+        assert_eq!(fake.wait_start(), Work::Scans);
+
+        // Duraklatma işi bıraktırır; sıradaki çağrıda iş durumu kendisi görür.
+        fake.scanner.interrupt_scans();
+        assert_eq!(fake.wait_start(), Work::Scans);
+        fake.finish.send(Ok(1)).unwrap();
+        fake.wait_stopped();
+        assert_eq!(fake.cancelled.load(Ordering::Relaxed), 3);
+        assert!(!fake.scanner.is_reading_scans());
+        assert_eq!(fake.scanner.status().unreadable, 1);
+        fake.assert_not_started(); // kendi kendini yeniden kuyruğa koymaz
+    }
+
+    #[test]
+    fn shut_down_does_not_wait_for_scans() {
+        let fake = fake();
+        fake.scanner.enable_ocr();
+        fake.scanner.read_scans();
+        assert_eq!(fake.wait_start(), Work::Scans);
+        fake.scanner.shut_down(WAIT);
+        assert!(!fake.scanner.shared.lock().running);
+        fake.assert_not_started();
     }
 }
