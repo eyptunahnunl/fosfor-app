@@ -562,6 +562,19 @@ def main():
         ),
         "taranmis.pdf": taranmis_pdf("TARAMA"),
         "parolali.pdf": metinli_pdf([["Bu metin parola olmadan okunamaz."]], PAROLA),
+        # Eski Windows programlarının kodlaması.
+        "notlar.txt": (
+            "GÖRÜŞME NOTLARI\r\n\r\n"
+            "Karşı taraf uzlaşmaya yakın; bilirkişi raporu\r\n"
+            "dosyaya girince yeniden görüşülecek.\r\n"
+            "Işık Hanım'a ulaşılacak.\r\n"
+        ).encode("cp1254"),
+        # Türkçe Excel'in kaydettiği CSV: noktalı virgül, ondalık virgül.
+        "giderler.csv": (
+            "Kalem;Tutar;Açıklama\r\n"
+            "Kira;1.500,00;Kira sözleşmesi uyarınca\r\n"
+            'Kırtasiye;320,50;"Şubat; iki klasör"\r\n'
+        ).encode("cp1254"),
         "dilekce.udf": udf(
             [
                 "ÖRNEK DİLEKÇE",

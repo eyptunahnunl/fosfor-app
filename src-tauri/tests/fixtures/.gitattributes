@@ -2,3 +2,6 @@
 *.docx binary
 *.pdf binary
 *.udf binary
+# Kodlama ve satır sonu testin parçasıdır.
+*.csv binary
+notlar.txt binary

@@ -17,7 +17,7 @@ Renkler `:root` değişkenleridir; koyu tema yalnızca bu değerleri değiştiri
 | `--blue` | `#1d5c80` | `#93c7e6` | eylem, bağlantı, odak çerçevesi |
 | `--touch` | `#dbe6ed` | `#263440` | üzerine gelinen öğe, tema seçici |
 | `--mark` | `#ffe285` | `#6b5616` | aranan kelime |
-| `--word`, `--pdf`, `--udf`, `--pptx`, `--xlsx` | mavi, kiremit, mor, koyu sarı, yeşil | açık tonları | tür simgesi |
+| `--word`, `--pdf`, `--udf`, `--pptx`, `--xlsx`, `--txt`, `--csv` | mavi, kiremit, mor, koyu sarı, yeşil, gri, camgöbeği | açık tonları | tür simgesi |
 
 Metin renkleri kendi zemininde en az 4,5:1, simgeler en az 3:1 karşıtlık verir. Yeni renk eklenirken iki temada da denetlenir.
 

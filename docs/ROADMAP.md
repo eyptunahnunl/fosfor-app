@@ -71,7 +71,7 @@ Belge biçimleri
 - [x] Eşleşme konumunu genelleştir (#55)
 - [x] PowerPoint (#56)
 - [x] Excel (#57)
-- [ ] Düz metin ve CSV (#58)
+- [x] Düz metin ve CSV (#58)
 - [ ] RTF (#59)
 - [ ] OpenDocument (#60)
 

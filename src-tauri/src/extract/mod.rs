@@ -1,9 +1,12 @@
 //! Belgelerin metnini çıkaran okuyucular. Her dosya türü ayrı bir modüldür.
 
+mod csv;
 mod docx;
 mod office;
 mod pdf;
+mod plain;
 mod pptx;
+mod txt;
 mod udf;
 mod xlsx;
 
@@ -37,7 +40,7 @@ pub enum Place {
     Slide { number: u32 },
     /// Slaydın konuşmacı notu; slaytta görünmediği için ayrı gösterilir
     SlideNotes { number: u32 },
-    /// Tablo satırı. `sheet` çalışma sayfasının adıdır; CSV'de yoktur.
+    /// Tablo veya düz metin satırı. `sheet` çalışma sayfasının adıdır; CSV ve .txt'de yoktur.
     Row { sheet: Option<String>, number: u32 },
     /// Numarasıyla değil adıyla gösterilen bölüm (e-postanın eki gibi)
     Section { name: String },
@@ -102,6 +105,8 @@ pub fn extractor_for(path: &Path) -> Option<&'static dyn Extractor> {
         "pdf" => Some(&pdf::PdfExtractor),
         "pptx" => Some(&pptx::PptxExtractor),
         "xlsx" | "xlsm" => Some(&xlsx::XlsxExtractor),
+        "txt" => Some(&txt::TxtExtractor),
+        "csv" => Some(&csv::CsvExtractor),
         _ => None,
     }
 }
@@ -119,7 +124,9 @@ mod tests {
         assert!(extractor_for(Path::new("a.pptx")).is_some());
         assert!(extractor_for(Path::new("a.xlsx")).is_some());
         assert!(extractor_for(Path::new("a.xlsm")).is_some());
-        assert!(extractor_for(Path::new("a.txt")).is_none());
+        assert!(extractor_for(Path::new("a.txt")).is_some());
+        assert!(extractor_for(Path::new("a.csv")).is_some());
+        assert!(extractor_for(Path::new("a.log")).is_none());
         assert!(extractor_for(Path::new("docx")).is_none());
     }
 

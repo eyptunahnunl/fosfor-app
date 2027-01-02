@@ -213,6 +213,8 @@ pub enum DocKind {
     Udf,
     Pptx,
     Xlsx,
+    Txt,
+    Csv,
 }
 
 /// Dizine yazılacak dosyanın bilgileri. `&'a str`: metinler kopyalanmaz, çağırandan
@@ -696,6 +698,8 @@ fn doc_kind_name(kind: DocKind) -> &'static str {
         DocKind::Udf => "udf",
         DocKind::Pptx => "pptx",
         DocKind::Xlsx => "xlsx",
+        DocKind::Txt => "txt",
+        DocKind::Csv => "csv",
     }
 }
 
@@ -708,6 +712,8 @@ impl FromSql for DocKind {
             "udf" => Ok(DocKind::Udf),
             "pptx" => Ok(DocKind::Pptx),
             "xlsx" => Ok(DocKind::Xlsx),
+            "txt" => Ok(DocKind::Txt),
+            "csv" => Ok(DocKind::Csv),
             _ => Err(FromSqlError::InvalidType),
         }
     }
@@ -2200,6 +2206,8 @@ mod tests {
             ("taranmis.pdf", DocKind::Pdf),
             ("sunum.pptx", DocKind::Pptx),
             ("odemeler.xlsx", DocKind::Xlsx),
+            ("notlar.txt", DocKind::Txt),
+            ("giderler.csv", DocKind::Csv),
         ] {
             let path = fixtures.join(name);
             let info = FileInfo {
@@ -2220,7 +2228,12 @@ mod tests {
 
         assert_eq!(
             names("sozlesme"),
-            ["odemeler.xlsx", "sozlesme.docx", "sunum.pptx"]
+            [
+                "giderler.csv",
+                "odemeler.xlsx",
+                "sozlesme.docx",
+                "sunum.pptx"
+            ]
         );
         assert_eq!(
             names("alacak"),
@@ -2233,7 +2246,10 @@ mod tests {
         );
         assert_eq!(names("ikinci taksit"), ["tablo.docx"]);
         assert_eq!(names("tahliye istinaf uzlasma"), ["sunum.pptx"]);
-        assert_eq!(names("\"bilirkişi raporu\""), ["iki-sayfa.pdf"]);
+        assert_eq!(
+            names("\"bilirkişi raporu\""),
+            ["iki-sayfa.pdf", "notlar.txt"]
+        );
         // Virgüllü yazılan sayı da bulunur: nokta ve virgül kelimeyi aynı yerden böler.
         assert_eq!(names("\"1500,5\" ticaret"), ["odemeler.xlsx"]);
         let hits = index.search("2026114", None, 10).unwrap().hits;
@@ -2247,6 +2263,20 @@ mod tests {
         let snippet = &hits[0].snippets[0];
         assert_eq!(snippet.place, Place::Page { number: 2 });
         assert!(snippet.text.contains("işçilik alacağı hesaplanmıştır."));
+
+        let row = |number| Place::Row {
+            sheet: None,
+            number,
+        };
+        let hits = index.search("şubat kırtasiye", None, 10).unwrap().hits;
+        assert_eq!(places(&hits[0].snippets), [row(3)]);
+        assert_eq!(
+            hits[0].snippets[0].text,
+            "Kırtasiye | 320,50 | Şubat; iki klasör"
+        );
+        // Cümle iki satıra bölünmüş; parça ilk satırın numarasını taşır.
+        let hits = index.search("\"raporu dosyaya\"", None, 10).unwrap().hits;
+        assert_eq!(places(&hits[0].snippets), [row(3)]);
     }
 
     fn add_pdf(index: &mut Index, folder: i64, path: &str) -> i64 {

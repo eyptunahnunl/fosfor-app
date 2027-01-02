@@ -28,8 +28,8 @@ const MAX_OPEN_FOLDERS: usize = 10;
 /// önce destekleneceğine bakmak içindir. Okuyucusu olan dosya hiç sayılmaz; yine de bir
 /// biçim desteklenince buradan silin.
 const UNSUPPORTED: &[&str] = &[
-    "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "txt", "csv", "eml", "msg", "eyp", "tif",
-    "tiff", "png", "jpg", "jpeg",
+    "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "eml", "msg", "eyp", "tif", "tiff", "png",
+    "jpg", "jpeg",
 ];
 
 /// İzlemenin bildirdiği yollar. Değer `true` ise yol bir klasör olduğunda içi de taranır
@@ -472,6 +472,8 @@ pub fn doc_kind(path: &Path) -> Option<DocKind> {
         "udf" => Some(DocKind::Udf),
         "pptx" => Some(DocKind::Pptx),
         "xlsx" | "xlsm" => Some(DocKind::Xlsx),
+        "txt" => Some(DocKind::Txt),
+        "csv" => Some(DocKind::Csv),
         _ => None,
     }
 }
@@ -693,7 +695,9 @@ mod tests {
             "d.pptx",
             "e.xlsx",
             "f.XLSM",
-            "not.txt",
+            "d.txt",
+            "E.CSV",
+            "not.log",
             "uzantisiz",
             "~$a.docx",
             ".gizli.docx",
@@ -707,11 +711,13 @@ mod tests {
 
         assert_eq!(
             names(&index),
-            ["B.PDF", "a.docx", "c.udf", "d.pptx", "e.xlsx", "f.XLSM"]
+            [
+                "B.PDF", "E.CSV", "a.docx", "c.udf", "d.pptx", "d.txt", "e.xlsx", "f.XLSM"
+            ]
         );
-        assert_eq!(result.progress, progress(6, 6, 0));
+        assert_eq!(result.progress, progress(8, 8, 0));
         assert!(!result.cancelled);
-        assert_eq!(index.counts().unwrap().indexed, 6);
+        assert_eq!(index.counts().unwrap().indexed, 8);
     }
 
     #[cfg(unix)]
@@ -862,12 +868,12 @@ mod tests {
         write(dir.path(), "a.docx", "değişti");
         write(dir.path(), "b.docx", "bu da değişti ama bildirilmedi");
         write(dir.path(), "yeni.docx", "metin");
-        write(dir.path(), "not.txt", "metin");
+        write(dir.path(), "not.log", "metin");
         fs::remove_dir_all(path("alt")).unwrap();
         let changes = [
             (path("a.docx"), false),
             (path("yeni.docx"), false),
-            (path("not.txt"), false),
+            (path("not.log"), false),
             (path("alt"), true),
             (path("hic-olmadi.docx"), true),
         ];

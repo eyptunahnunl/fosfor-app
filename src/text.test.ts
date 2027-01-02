@@ -118,8 +118,8 @@ describe("dayLabel", () => {
 
 describe("kindOf", () => {
   it("türü uzantıdan bulur", () => {
-    expect(["a.PDF", "a.udf", "a.pptx", "a.xlsx", "a.xlsm", "a.docx"].map(kindOf)).toEqual(
-      ["pdf", "udf", "pptx", "xlsx", "xlsx", "docx"],
+    expect(["a.PDF", "a.udf", "a.pptx", "a.xlsx", "a.xlsm", "a.txt", "a.CSV", "a.docx"].map(kindOf)).toEqual(
+      ["pdf", "udf", "pptx", "xlsx", "xlsx", "txt", "csv", "docx"],
     );
   });
 });

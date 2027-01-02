@@ -9,7 +9,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { percentOf } from "./text";
 
-export type DocKind = "docx" | "pdf" | "udf" | "pptx" | "xlsx";
+export type DocKind = "docx" | "pdf" | "udf" | "pptx" | "xlsx" | "txt" | "csv";
 
 // start ve end, text içinde UTF-16 birimi cinsindendir.
 export interface Highlight {
@@ -20,7 +20,7 @@ export interface Highlight {
 // Cümlenin belgedeki yeri. Ekrandaki karşılığını text.ts içindeki placeLabel yazar.
 export type Place =
   | { kind: "page" | "paragraph" | "slide" | "slideNotes"; number: number }
-  | { kind: "row"; sheet: string | null; number: number } // CSV'de sheet null'dır
+  | { kind: "row"; sheet: string | null; number: number } // CSV ve .txt'de sheet null'dır
   | { kind: "section"; name: string }
   | { kind: "none" };
 
@@ -139,6 +139,20 @@ interface FakeDoc {
 const day = (month: number, date: number) => Date.UTC(2026, month - 1, date, 9);
 
 const FAKE_DOCS: FakeDoc[] = [
+  {
+    fileId: 40,
+    path: "/home/ornek/Masaüstü/Notlar/Görüşme notları.txt",
+    kind: "txt",
+    modifiedMs: day(10, 24),
+    parts: [[6, "Kıdem tazminatı için bordrolar istenecek."]],
+  },
+  {
+    fileId: 41,
+    path: "/home/ornek/Belgeler/Tablolar/Ödeme dökümü.csv",
+    kind: "csv",
+    modifiedMs: day(10, 23),
+    parts: [[12, "Örnek Çalışan | 12.500,00 | Tazminat taksidi"]],
+  },
   {
     fileId: 1,
     path: "/home/ornek/Masaüstü/Davalar/2026-114/Dava dilekçesi, kıdem tazminatı.docx",
@@ -338,6 +352,7 @@ function findHighlights(text: string, words: string[]): Highlight[] {
 
 function fakePlace(kind: DocKind, number: number): Place {
   if (kind === "xlsx") return { kind: "row", sheet: "Ödemeler", number };
+  if (kind === "txt" || kind === "csv") return { kind: "row", sheet: null, number };
   const kinds = { docx: "paragraph", pdf: "page", udf: "paragraph", pptx: "slide" } as const;
   return { kind: kinds[kind], number };
 }
