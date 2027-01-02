@@ -14,3 +14,12 @@ PDF okumak için kullanılan hazır derlenmiş kütüphane. Repoda durmaz; `src-
 | Derleme (sürüm `chromium/8179`) | <https://github.com/bblanchon/pdfium-binaries> | MIT, Copyright 2014-2025 Benoit Blanchon |
 
 pdfium'un ve içindeki kütüphanelerin (FreeType, ICU, libjpeg-turbo, OpenJPEG, zlib ve diğerleri) lisans metinleri indirilen arşivden alınır ve programla birlikte `pdfium/LICENSE` ve `pdfium/licenses/` içinde dağıtılır.
+
+## Yazı tipleri
+
+Arayüzün yazı tipi dosyaları `src/fonts/` içindedir ve programla birlikte dağıtılır; internetten yüklenmez. Dosyalar Fontsource paketlerinden alındı.
+
+| Yazı tipi | Kaynak | Lisans |
+| --- | --- | --- |
+| Literata | <https://github.com/googlefonts/literata> | SIL Open Font License 1.1, Copyright 2017 The Literata Project Authors; metni `src/fonts/literata-OFL.txt` |
+| Public Sans | <https://github.com/uswds/public-sans> | SIL Open Font License 1.1, Copyright 2015 The Public Sans Project Authors; metni `src/fonts/public-sans-OFL.txt` |

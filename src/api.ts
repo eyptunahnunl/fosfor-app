@@ -90,6 +90,12 @@ export interface RecentFile {
   openedMs: number;
 }
 
+// Cümlenin belgede hemen önünde ve arkasında duran metin.
+export interface Surrounding {
+  before: string;
+  after: string;
+}
+
 export interface IndexSummary {
   indexed: number; // adı veya içi aranabilen belge sayısı
   unreadable: number;
@@ -112,6 +118,7 @@ interface Commands {
   clear_recent_searches(): Promise<void>;
   recent_files(): Promise<RecentFile[]>;
   index_summary(): Promise<IndexSummary>;
+  preview_context(args: { fileId: number; query: string }): Promise<Surrounding[]>; // preview ile aynı sırada
 }
 
 // --- Sahte katman: uydurma veri. Gerçek dosya, kişi veya yol içermez. ---
@@ -202,6 +209,8 @@ const FAKE_DOCS: FakeDoc[] = [
       [4, "Toplanan delillere göre davacının kıdem ve ihbar tazminatına hak kazandığı sonucuna varılmıştır."],
       [5, "Manevi tazminat talebinin koşulları oluşmadığından bu kalemin reddine karar vermek gerekmiştir."],
       [6, "Hükmedilen tazminatın davalıdan alınarak davacıya verilmesine, fazlaya ilişkin talebin reddine karar verildi."],
+      [7, "Kıdem tazminatına fesih tarihinden, ihbar tazminatına dava tarihinden itibaren faiz işletilecektir."],
+      [9, "Tazminat hesabına ilişkin bilirkişi raporu denetime elverişli bulunmuştur."],
     ],
   },
   {
@@ -357,7 +366,7 @@ const HOUR = 3_600_000;
 let fakeSearches: RecentSearch[] = noHistory
   ? []
   : [
-      { query: "kıdem tazminatı", total: 8 },
+      { query: "kıdem tazminatı", total: 6 },
       { query: "zamanaşımı", total: 3 },
       { query: '"haklı neden"', total: 2 },
       { query: "fazla mesai", total: 3 },
@@ -383,6 +392,16 @@ export function fakeIndexChanged() {
   indexListeners.forEach((listener) => listener());
 }
 if (typeof window !== "undefined") Object.assign(window, { fakeIndexChanged });
+
+const FAKE_NEIGHBOURS = [
+  "Dosyadaki belgeler birlikte incelenmiştir.",
+  "Bu husus taraflarca ayrıca yazılı olarak bildirilmiştir.",
+  "Aşağıdaki açıklamalar bu çerçevede sunulmaktadır.",
+  "Ödeme kayıtları ve yazışmalar ekte yer almaktadır.",
+  "Karşı tarafın bu yöndeki itirazı yerinde görülmemiştir.",
+  "İlgili kayıtların celbi ayrıca istenmiştir.",
+  "Sürelerin hesabında tebliğ tarihi esas alınmıştır.",
+];
 
 // Hata durumunu denemek için arama kutusuna "hata" yazın.
 const fakeCommands: Commands = {
@@ -459,6 +478,14 @@ const fakeCommands: Commands = {
       return doc ? [{ fileId, path: doc.path, name: fileName(doc.path), kind: doc.kind, openedMs }] : [];
     });
   },
+  async preview_context({ fileId, query }) {
+    const pick = (n: number) => FAKE_NEIGHBOURS[n % FAKE_NEIGHBOURS.length];
+    const doc = FAKE_DOCS.find((d) => d.fileId === fileId);
+    return (doc ? fakeSnippets(doc, queryWords(query)) : []).map((_, i) => ({
+      before: pick(fileId + i * 2),
+      after: pick(fileId + i * 2 + 3),
+    }));
+  },
   async index_summary() {
     return {
       indexed: FAKE_DOCS.length,
@@ -488,6 +515,7 @@ const realCommands: Commands = {
   clear_recent_searches: () => invoke("clear_recent_searches"),
   recent_files: () => invoke("recent_files"),
   index_summary: () => invoke("index_summary"),
+  preview_context: (args) => invoke("preview_context", args),
 };
 
 const commands: Commands = USE_FAKE ? fakeCommands : realCommands;
@@ -506,6 +534,7 @@ export const recentSearches = () => commands.recent_searches();
 export const addRecentSearch = (query: string, total: number) => commands.add_recent_search({ query, total });
 export const clearRecentSearches = () => commands.clear_recent_searches();
 export const recentFiles = () => commands.recent_files();
+export const previewContext = (fileId: number, query: string) => commands.preview_context({ fileId, query });
 export const indexSummary = () => commands.index_summary();
 
 // Dinlemeyi bırakan işlevi döner.

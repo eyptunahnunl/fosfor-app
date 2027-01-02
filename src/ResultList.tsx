@@ -1,11 +1,10 @@
-import { KeyboardEvent } from "react";
-import { DocKind, SearchHit } from "./api";
-import { dateLabel, folderLabel } from "./text";
+import { KeyboardEvent, useLayoutEffect } from "react";
+import { SearchHit } from "./api";
+import { dateLabel, KIND_NAMES } from "./text";
+import { rowId } from "./useSearch";
+import FileIcon from "./FileIcon";
 
-export const optionId = (fileId: number) => `result-${fileId}`;
-
-const LETTERS: Record<DocKind, string> = { docx: "W", pdf: "P", udf: "U" };
-const KIND_NAMES: Record<DocKind, string> = { docx: "Word", pdf: "PDF", udf: "UDF" };
+const ROW = 62; // App.css içindeki --row ile aynı
 
 interface Props {
   hits: SearchHit[];
@@ -16,52 +15,49 @@ interface Props {
 }
 
 function ResultList({ hits, selectedId, onSelect, onOpen, onKeyDown }: Props) {
+  const index = hits.findIndex((h) => h.fileId === selectedId);
+
+  useLayoutEffect(() => {
+    if (selectedId !== null) document.getElementById(rowId(selectedId))?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
   return (
-    <>
-      <div className="row head" aria-hidden="true">
-        <span>Ad</span>
-        <span>Değiştirilme</span>
-        <span className="count">Eşleşme</span>
-      </div>
+    <div className="results">
+      {/* Seçili belgenin sekmesi. Satırlar eşit boyda olduğu için yalnızca transform ile kayar. */}
+      {index >= 0 && <div className="tab" style={{ transform: `translateY(${index * ROW}px)` }} />}
       <ul
         id="results"
         role="listbox"
         aria-label="Bulunan belgeler"
-        aria-activedescendant={selectedId === null ? undefined : optionId(selectedId)}
+        aria-activedescendant={selectedId === null ? undefined : rowId(selectedId)}
         tabIndex={0}
         onKeyDown={onKeyDown}
       >
         {hits.map((hit) => (
           <li
             key={hit.fileId}
-            id={optionId(hit.fileId)}
+            id={rowId(hit.fileId)}
+            data-row
             role="option"
             aria-selected={hit.fileId === selectedId}
-            className="row"
+            title={hit.path}
             onClick={() => onSelect(hit.fileId)}
             onDoubleClick={() => onOpen(hit.fileId)}
           >
-            <span className="file">
-              <span className={`icon ${hit.kind}`} role="img" aria-label={KIND_NAMES[hit.kind]}>
-                {LETTERS[hit.kind]}
-              </span>
-              <span className="names">
-                <span title={hit.name}>{hit.name}</span>
-                <span className="folder" title={hit.path}>{folderLabel(hit.path)}</span>
-              </span>
+            <FileIcon kind={hit.kind} />
+            <span className="names">
+              <span>{hit.name}</span>
+              <small>
+                {KIND_NAMES[hit.kind]}, {dateLabel(hit.modifiedMs)}
+              </small>
             </span>
-            <span className="muted">{dateLabel(hit.modifiedMs)}</span>
-            <span className="muted count">
-              {hit.nameOnly ? (
-                <span className="badge" title="Yalnızca dosya adı eşleşti">adında</span>
-              ) : (
-                hit.matchCount
-              )}
+            <span className="times" title={hit.nameOnly ? "Yalnızca dosya adı eşleşti" : undefined}>
+              {hit.nameOnly ? "adında" : `${hit.matchCount.toLocaleString("tr-TR")} kez`}
             </span>
           </li>
         ))}
       </ul>
-    </>
+    </div>
   );
 }
 

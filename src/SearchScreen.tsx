@@ -1,209 +1,167 @@
-import { KeyboardEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DocKind, openFile, revealFile, ScanStatus, search, SearchResult } from "./api";
-import { moveSelection, scanMessage } from "./text";
-import { createSearchSession, EMPTY, SearchState, shownHit } from "./searchSession";
-import { useIndexVersion } from "./useIndex";
-import Preview from "./Preview";
-import ResultList, { optionId } from "./ResultList";
+import { KeyboardEvent, useState } from "react";
+import { ScanStatus } from "./api";
+import { scanMessage } from "./text";
+import { CloseIcon, SearchIcon, SettingsIcon } from "./icons";
+import { rowId, summary, useSearch } from "./useSearch";
+import { useHome } from "./useHome";
+import type { Updater } from "./useUpdater";
+import Progress from "./Progress";
+import Reader from "./Reader";
+import RecentFiles from "./RecentFiles";
+import ResultList from "./ResultList";
+import SettingsScreen from "./SettingsScreen";
+import UnreadableScreen from "./UnreadableScreen";
+import UpdateNotice from "./UpdateNotice";
+import Welcome from "./Welcome";
 
-const LIMIT = 200;
-const KINDS: [DocKind | null, string][] = [
-  [null, "Tümü"],
-  ["docx", "Word"],
-  ["pdf", "PDF"],
-  ["udf", "UDF"],
-];
+type View = "read" | "settings" | "unreadable";
 
-interface Props {
-  active: boolean; // ekran görünürken true
-  scan: ScanStatus | null;
-  banner: ReactNode;
-  onSettings: () => void;
-  onUnreadable: () => void;
-}
+// Solda arama ve belge listesi, sağda masa. Ayarlar ve okunamayanlar da masada açılır;
+// arama kutusu ve liste hep yerinde kalır.
+function SearchScreen({ scan, updater }: { scan: ScanStatus | null; updater: Updater }) {
+  const [view, setView] = useState<View>("read");
+  const search = useSearch(true, scan);
+  const { state, hits, selected, query, home } = search;
+  const homeData = useHome(home, scan);
+  const scanning = scan?.state === "scanning";
 
-function SearchScreen({ active, scan, banner, onSettings, onUnreadable }: Props) {
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<DocKind | null>(null);
-  const [state, setState] = useState<SearchState>(EMPTY);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLElement>(null);
-  const indexVersion = useIndexVersion();
-
-  // Yanıt geldiğinde kullanıcının o anki seçimine bakılır.
-  const selection = useRef(selectedId);
-  selection.current = selectedId;
-  // Liste yenilenirken en üstte görünen satır; yenilemeden sonra aynı yerde tutulur.
-  const anchor = useRef<{ id: string; top: number } | null>(null);
-
-  const [session] = useState(() =>
-    createSearchSession({
-      search: (query, kind) => search(query, kind, LIMIT),
-      selectedId: () => selection.current,
-      emit: (next) => {
-        anchor.current = topRow(list.current);
-        setState(next);
-      },
-    }),
-  );
-
-  useEffect(() => {
-    if (active) input.current?.focus();
-  }, [active]);
-
-  useEffect(() => setActionError(null), [query, kind, active]);
-
-  // Tarama bitince, dizin değişince veya başka ekrandan dönünce açık sorgu yenilenir.
-  // Gizliyken aranmaz; dönünce `active` değiştiği için yenilenir.
-  useEffect(() => {
-    if (!active) return;
-    session.request(query, kind);
-    return session.cancel;
-  }, [session, query, kind, active, scan?.state, indexVersion]);
-
-  useLayoutEffect(() => {
-    const saved = anchor.current;
-    const row = saved && document.getElementById(saved.id);
-    if (saved && row && list.current) {
-      list.current.scrollTop += row.getBoundingClientRect().top - saved.top;
-    }
-    anchor.current = null;
-  }, [state]);
-
-  const hits = state.result?.hits ?? [];
-  const selected = shownHit(hits, selectedId, state.pinned);
-
-  function run(action: Promise<void>) {
-    setActionError(null);
-    action.catch((error) => setActionError(String(error)));
+  function toReading() {
+    setView("read");
+    search.input.current?.focus();
   }
 
-  function handleKeys(event: KeyboardEvent) {
-    if (event.nativeEvent.isComposing || !selected) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next = hits[moveSelection(hits.indexOf(selected), delta, hits.length)];
-      setSelectedId(next.fileId);
-      document.getElementById(optionId(next.fileId))?.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      run(openFile(selected.fileId));
-    }
+  function keys(event: KeyboardEvent) {
+    if (view !== "read" && (event.key === "ArrowDown" || event.key === "ArrowUp")) setView("read");
+    search.handleKeys(event);
   }
 
-  function clear() {
-    setQuery("");
-    input.current?.focus();
+  function onEscape() {
+    if (view === "read") search.clear();
+    else toReading();
   }
 
   return (
     <div className="app">
-      <header className="toolbar">
+      <div className="rail">
         <div className="searchbox">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-            <path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5 20 20" />
-          </svg>
+          <SearchIcon />
           <input
-            ref={input}
+            ref={search.input}
             type="text"
             role="combobox"
             aria-label="Belgelerde ara"
             aria-controls="results"
             aria-expanded={hits.length > 0}
-            aria-activedescendant={selected ? optionId(selected.fileId) : undefined}
+            aria-activedescendant={selected ? rowId(selected.fileId) : undefined}
             autoComplete="off"
             spellCheck={false}
-            placeholder="Belgelerin içinde ara"
+            placeholder="Belgelerde ara"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => (e.key === "Escape" ? clear() : handleKeys(e))}
+            onChange={(e) => {
+              setView("read");
+              search.setQuery(e.target.value);
+            }}
+            onKeyDown={(e) => (e.key === "Escape" ? onEscape() : keys(e))}
           />
           {query && (
-            <button type="button" className="clear" aria-label="Aramayı temizle" onClick={clear}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
+            <button type="button" className="round" aria-label="Aramayı temizle" onClick={search.clear}>
+              <CloseIcon />
             </button>
           )}
         </div>
-        <div className="kinds" role="group" aria-label="Dosya türü">
-          {KINDS.map(([value, label]) => (
-            <button key={label} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="settings" onClick={onSettings}>Ayarlar</button>
-      </header>
-      {banner}
 
-      <main className="panes">
-        <section ref={list} className="pane" aria-label="Sonuçlar">
-          <h1 className="hidden">Fosfor belge arama</h1>
-          {state.error ? (
-            <p className="message error" role="alert">{state.error}</p>
-          ) : !state.result ? (
-            <p className="message">{query.trim() ? "Aranıyor…" : "Aramak istediğiniz kelimeyi yazın."}</p>
-          ) : hits.length === 0 ? (
-            <p className="message" role="status">
-              {kind ? "Bu türde eşleşen belge yok." : "Bu kelime hiçbir belgede geçmiyor. Eksiz yazmayı deneyin."}
-            </p>
-          ) : (
-            <ResultList
-              hits={hits}
-              selectedId={selected?.fileId ?? null}
-              onSelect={setSelectedId}
-              onOpen={(id) => run(openFile(id))}
-              onKeyDown={handleKeys}
-            />
-          )}
+        <section ref={search.list} className="shelf" aria-label={home ? "Son açılanlar" : "Sonuçlar"}>
+          <div className="ltr">
+            {home ? (
+              <RecentFiles files={homeData.files} onOpen={search.open} />
+            ) : state.error ? (
+              <p className="note">Arama yapılamadı.</p>
+            ) : !state.result ? (
+              <p className="note wait">Aranıyor…</p>
+            ) : hits.length === 0 ? (
+              <p className="note" role="status">Hiçbir belgede geçmiyor.</p>
+            ) : (
+              <>
+                <p className="note" role="status">{summary(state.result)}</p>
+                <ResultList
+                  hits={hits}
+                  selectedId={selected?.fileId ?? null}
+                  onSelect={(id) => {
+                    setView("read");
+                    search.select(id);
+                  }}
+                  onOpen={search.open}
+                  onKeyDown={keys}
+                />
+              </>
+            )}
+            {!home && state.result && scan !== null && scan.unreadable > 0 && (
+              <button type="button" className="unread" onClick={() => setView("unreadable")}>
+                {scan.unreadable.toLocaleString("tr-TR")} belgenin yalnızca adına bakılabildi
+              </button>
+            )}
+          </div>
         </section>
-        <section className="pane preview" aria-label="Önizleme">
-          {selected && (
-            <Preview
-              key={selected.fileId}
-              hit={selected}
-              query={state.query}
-              error={actionError}
-              onOpen={() => run(openFile(selected.fileId))}
-              onReveal={() => run(revealFile(selected.path))}
-            />
-          )}
-        </section>
-      </main>
 
-      <footer>
-        <span>
-          <span role="status">{state.result && summary(state.result)}</span>
-          {scan?.state === "scanning" && ` · Taranıyor: ${scanMessage(scan)}`}
-        </span>
-        {scan && scan.unreadable > 0 && (
-          <button type="button" className="link" onClick={onUnreadable}>
-            {scan.unreadable.toLocaleString("tr-TR")} dosya okunamadı
+        <UpdateNotice updater={updater} />
+        <footer>
+          <button
+            type="button"
+            className="round"
+            aria-label="Ayarlar"
+            title="Ayarlar"
+            aria-pressed={view === "settings"}
+            onClick={() => (view === "settings" ? toReading() : setView("settings"))}
+          >
+            <SettingsIcon />
           </button>
+          {scanning ? (
+            <div className="status" role="status">
+              <Progress scan={scan} />
+              <span>Belgeler okunuyor, {scanMessage(scan)}</span>
+            </div>
+          ) : (
+            <span className="status">
+              {homeData.index && `${homeData.index.indexed.toLocaleString("tr-TR")} belge aramaya hazır`}
+            </span>
+          )}
+        </footer>
+      </div>
+
+      <main className="desk">
+        <h1 className="hidden">Fosfor belge arama</h1>
+        {view === "settings" ? (
+          <SettingsScreen scan={scan} updater={updater} onClose={toReading} onUnreadable={() => setView("unreadable")} />
+        ) : view === "unreadable" ? (
+          <UnreadableScreen scan={scan} onClose={toReading} />
+        ) : selected && !home ? (
+          <Reader
+            key={selected.fileId}
+            hit={selected}
+            query={state.query}
+            error={search.actionError}
+            onOpen={() => search.open(selected.fileId)}
+            onReveal={() => search.reveal(selected.path)}
+          />
+        ) : state.error ? (
+          <article className="sheet">
+            <header>
+              <h2>Arama yapılamadı</h2>
+              <p className="error" role="alert">{state.error}</p>
+            </header>
+          </article>
+        ) : (
+          <Welcome
+            missing={!home && state.result !== null && hits.length === 0}
+            searches={homeData.searches}
+            error={search.actionError}
+            onSearch={search.searchFor}
+            onForget={homeData.forget}
+          />
         )}
-      </footer>
+      </main>
     </div>
   );
-}
-
-// Liste en üstteyse null döner: yeni sonuçlar görünsün.
-function topRow(pane: HTMLElement | null) {
-  if (!pane || pane.scrollTop === 0) return null;
-  const limit = pane.getBoundingClientRect().top;
-  const row = [...pane.querySelectorAll('[role="option"]')].find(
-    (r) => r.getBoundingClientRect().bottom > limit,
-  );
-  return row ? { id: row.id, top: row.getBoundingClientRect().top } : null;
-}
-
-function summary({ hits, total, indexed }: SearchResult): string {
-  const count = (n: number) => n.toLocaleString("tr-TR");
-  const shown = total > hits.length ? `, ilk ${count(hits.length)} tanesi gösteriliyor` : "";
-  return `${count(total)} öğe, ${count(indexed)} belge içinde${shown}`;
 }
 
 export default SearchScreen;
