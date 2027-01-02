@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pdfium_render::prelude::*;
 
-use super::{ExtractError, Extractor, Page, PageKind};
+use super::{ExtractError, Extractor, Page, Place};
 
 const VERSION: u32 = 1;
 
@@ -76,8 +76,7 @@ fn extract_with(
             // Boş sayfa atlanır ama numarası korunur: kullanıcı PDF'te o sayfayı açar.
             Ok(Some(text)) if text.trim().is_empty() => {}
             Ok(Some(text)) => pages.push(Page {
-                number,
-                kind: PageKind::Page,
+                place: Place::Page { number },
                 text,
             }),
             // Tek bozuk sayfa yüzünden öbür sayfalar aranamaz olmasın.
@@ -224,8 +223,7 @@ mod tests {
 
     fn page(number: u32, text: &str) -> Page {
         Page {
-            number,
-            kind: PageKind::Page,
+            place: Place::Page { number },
             text: text.to_string(),
         }
     }

@@ -6,10 +6,10 @@ import {
   folderName,
   moveSelection,
   percentOf,
+  placeLabel,
   scanMessage,
   splitHighlights,
   updateMessage,
-  whereLabel,
 } from "./text";
 
 const join = (text: string, ranges: [number, number][]) =>
@@ -43,11 +43,19 @@ describe("folderLabel", () => {
   });
 });
 
-describe("whereLabel", () => {
-  it("sayfa veya paragraf yazar", () => {
-    expect(whereLabel({ page: 3, paragraph: null })).toBe("Sayfa 3");
-    expect(whereLabel({ page: null, paragraph: 9 })).toBe("Paragraf 9");
-    expect(whereLabel({ page: null, paragraph: null })).toBe("");
+describe("placeLabel", () => {
+  it("numaralı yerleri yazar", () => {
+    expect(placeLabel({ kind: "page", number: 3 })).toBe("Sayfa 3");
+    expect(placeLabel({ kind: "paragraph", number: 9 })).toBe("Paragraf 9");
+    expect(placeLabel({ kind: "slide", number: 4 })).toBe("Slayt 4");
+  });
+  it("tablo satırında varsa sayfa adını da yazar", () => {
+    expect(placeLabel({ kind: "row", sheet: "Sayfa1", number: 42 })).toBe("Sayfa1, satır 42");
+    expect(placeLabel({ kind: "row", sheet: null, number: 42 })).toBe("Satır 42");
+  });
+  it("bölümün adını yazar, yer yoksa boş kalır", () => {
+    expect(placeLabel({ kind: "section", name: "Ek" })).toBe("Ek");
+    expect(placeLabel({ kind: "none" })).toBe("");
   });
 });
 

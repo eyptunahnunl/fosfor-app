@@ -1,5 +1,5 @@
 // Arayüzden bağımsız küçük yardımcılar; birim testleri text.test.ts içinde.
-import type { DefaultFolder, DocKind, Highlight, ScanStatus, Snippet, UnreadableReason } from "./api";
+import type { DefaultFolder, DocKind, Highlight, Place, ScanStatus, UnreadableReason } from "./api";
 
 export interface Segment {
   text: string;
@@ -30,10 +30,22 @@ export function folderLabel(path: string): string {
   return folders.slice(inHome ? drive + 2 : 0).join(" / ");
 }
 
-export function whereLabel({ page, paragraph }: Pick<Snippet, "page" | "paragraph">): string {
-  if (page !== null) return `Sayfa ${page}`;
-  if (paragraph !== null) return `Paragraf ${paragraph}`;
-  return "";
+// Cümlenin belgedeki yeri; gösterilecek yer yoksa boş metin.
+export function placeLabel(place: Place): string {
+  switch (place.kind) {
+    case "page":
+      return `Sayfa ${place.number}`;
+    case "paragraph":
+      return `Paragraf ${place.number}`;
+    case "slide":
+      return `Slayt ${place.number}`;
+    case "row":
+      return place.sheet === null ? `Satır ${place.number}` : `${place.sheet}, satır ${place.number}`;
+    case "section":
+      return place.name;
+    case "none":
+      return "";
+  }
 }
 
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.

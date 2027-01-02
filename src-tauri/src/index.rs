@@ -9,10 +9,10 @@ use std::fmt;
 use std::path::Path;
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::extract::{ExtractError, Page, PageKind};
+use crate::extract::{ExtractError, Page, Place};
 use crate::normalize::{Term, is_combining_mark, normalize, parse_query};
 use crate::snippet::{Snippet, find_matches, snippets};
 
@@ -28,7 +28,7 @@ const LONGEST_RECENT_QUERY: usize = 200;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
 
 /// - `files.unreadable_reason` boşsa (NULL) dosya dizinlenmiştir, doluysa okunamamıştır.
 /// - `*_fts` tabloları aramayı yapar. `content=''` metnin kopyasını saklamaz, yalnızca
@@ -115,6 +115,18 @@ CREATE TABLE last_scan (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     finished_ms INTEGER NOT NULL
 );
+";
+
+/// `Place`: parçanın sırası ile gösterilen numarası ayrılır. Excel'de her çalışma sayfası
+/// 1. satırdan başladığı için numara dosyada yinelenebilir, sıra yinelenemez.
+/// - Eski `number` sütunu `position` (sıra) olur, UNIQUE kuralı onunla gider.
+/// - `kind`, `number`, `name` birlikte `Place`i tutar; türün kullanmadığı sütun NULL'dır.
+/// - Eski kayıtlarda sıra ile numara aynıydı; kopyalamak yeter, belgeler yeniden okunmaz.
+const SCHEMA_V4: &str = "
+ALTER TABLE pages RENAME COLUMN number TO position;
+ALTER TABLE pages ADD COLUMN number INTEGER;
+ALTER TABLE pages ADD COLUMN name TEXT;
+UPDATE pages SET number = position;
 ";
 
 #[derive(Debug)]
@@ -330,17 +342,15 @@ impl Index {
             // Hazırlanan SQL her sayfada yeniden kullanılır. Bu parantezler, `tx`i ödünç
             // alan sorguların `commit`ten önce kapanması içindir.
             let mut add_page = tx.prepare_cached(
-                "INSERT INTO pages (file_id, number, kind, text) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO pages (file_id, position, kind, number, name, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             let mut add_text =
                 tx.prepare_cached("INSERT INTO pages_fts (rowid, text) VALUES (?1, ?2)")?;
-            for page in pages {
-                let page_id = add_page.insert(params![
-                    file_id,
-                    page.number,
-                    page_kind_name(page.kind),
-                    page.text
-                ])?;
+            for (position, page) in (1..).zip(pages) {
+                let (kind, number, name) = place_columns(&page.place);
+                let page_id =
+                    add_page.insert(params![file_id, position, kind, number, name, page.text])?;
                 add_text.execute(params![page_id, searchable(&page.text)])?;
             }
         }
@@ -457,17 +467,13 @@ impl Index {
     pub fn preview(&self, file_id: i64, query: &str) -> Result<Vec<Snippet>, IndexError> {
         let terms = parse_query(query);
         let mut statement = self.conn.prepare_cached(
-            "SELECT number, kind, text FROM pages WHERE file_id = ?1 ORDER BY number",
+            "SELECT kind, number, name, text FROM pages WHERE file_id = ?1 ORDER BY position",
         )?;
         let mut rows = statement.query([file_id])?;
 
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
-            let page = Page {
-                number: row.get(0)?,
-                kind: row.get(1)?,
-                text: row.get(2)?,
-            };
+            let page = read_page(row)?;
             let room = PREVIEW_SNIPPETS - result.len();
             if room == 0 {
                 break;
@@ -531,19 +537,13 @@ impl Index {
     fn load_pages(&self, ids: Vec<i64>) -> Result<Vec<Page>, IndexError> {
         let mut statement = self
             .conn
-            .prepare_cached("SELECT number, kind, text FROM pages WHERE id = ?1")?;
-        let mut pages = Vec::new();
+            .prepare_cached("SELECT kind, number, name, text, position FROM pages WHERE id = ?1")?;
+        let mut pages: Vec<(u32, Page)> = Vec::new();
         for id in ids {
-            pages.push(statement.query_row([id], |row| {
-                Ok(Page {
-                    number: row.get(0)?,
-                    kind: row.get(1)?,
-                    text: row.get(2)?,
-                })
-            })?);
+            pages.push(statement.query_row([id], |row| Ok((row.get(4)?, read_page(row)?)))?);
         }
-        pages.sort_by_key(|page| page.number);
-        Ok(pages)
+        pages.sort_by_key(|(position, _)| *position);
+        Ok(pages.into_iter().map(|(_, page)| page).collect())
     }
 }
 
@@ -644,21 +644,44 @@ impl FromSql for DocKind {
     }
 }
 
-impl FromSql for PageKind {
-    fn column_result(value: ValueRef) -> FromSqlResult<Self> {
-        match value.as_str()? {
-            "page" => Ok(PageKind::Page),
-            "paragraph" => Ok(PageKind::Paragraph),
-            _ => Err(FromSqlError::InvalidType),
-        }
+/// `pages` tablosunun `kind`, `number` ve `name` sütunları. Tersi `read_page`dedir.
+fn place_columns(place: &Place) -> (&'static str, Option<u32>, Option<&str>) {
+    match place {
+        Place::Page { number } => ("page", Some(*number), None),
+        Place::Paragraph { number } => ("paragraph", Some(*number), None),
+        Place::Slide { number } => ("slide", Some(*number), None),
+        // as_deref: `&Option<String>` yerine, metni kopyalamadan `Option<&str>` verir.
+        Place::Row { sheet, number } => ("row", Some(*number), sheet.as_deref()),
+        Place::Section { name } => ("section", None, Some(name)),
+        Place::None => ("none", None, None),
     }
 }
 
-fn page_kind_name(kind: PageKind) -> &'static str {
-    match kind {
-        PageKind::Page => "page",
-        PageKind::Paragraph => "paragraph",
-    }
+/// Sorgunun ilk dört sütunu sırayla `kind, number, name, text` olmalıdır.
+fn read_page(row: &Row) -> rusqlite::Result<Page> {
+    let kind: String = row.get(0)?;
+    let place = match kind.as_str() {
+        "page" => Place::Page {
+            number: row.get(1)?,
+        },
+        "paragraph" => Place::Paragraph {
+            number: row.get(1)?,
+        },
+        "slide" => Place::Slide {
+            number: row.get(1)?,
+        },
+        "row" => Place::Row {
+            sheet: row.get(2)?,
+            number: row.get(1)?,
+        },
+        "section" => Place::Section { name: row.get(2)? },
+        "none" => Place::None,
+        _ => return Err(FromSqlError::InvalidType.into()),
+    };
+    Ok(Page {
+        place,
+        text: row.get(3)?,
+    })
 }
 
 fn reason_name(reason: ExtractError) -> &'static str {
@@ -946,6 +969,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extract::Extractor;
 
     fn index_with_folder() -> (Index, i64) {
         let index = Index::open_in_memory().unwrap();
@@ -969,8 +993,7 @@ mod tests {
             .iter()
             .zip(1..)
             .map(|(text, number)| Page {
-                number,
-                kind: PageKind::Paragraph,
+                place: Place::Paragraph { number },
                 text: text.to_string(),
             })
             .collect()
@@ -987,6 +1010,10 @@ mod tests {
             .unwrap();
         let rows = statement.query_map([query], |row| row.get(0)).unwrap();
         rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    fn places(snippets: &[Snippet]) -> Vec<Place> {
+        snippets.iter().map(|s| s.place.clone()).collect()
     }
 
     /// Adı eşleşen dosyaların kimlikleri.
@@ -1075,7 +1102,7 @@ mod tests {
 
         let mut index = Index::prepare(conn).unwrap();
 
-        assert_eq!(user_version(&index.conn), 3);
+        assert_eq!(user_version(&index.conn), MIGRATIONS.len());
         assert_eq!(index.summary().unwrap().indexed, 1);
         assert_eq!(index.summary().unwrap().last_scan_ms, None);
         index.record_opened(5, 7).unwrap();
@@ -1159,6 +1186,61 @@ mod tests {
         assert_eq!(recent(&index)[..2], [ids[5], ids[8]]);
         index.remove_folder(folder).unwrap();
         assert!(recent(&index).is_empty());
+    }
+
+    /// Metinler ve konumlar, belgeler yeniden okunmadan kalır. 2, yayımlanmış 0.1.1'dir.
+    #[test]
+    fn places_are_kept_without_rescanning() {
+        places_are_kept_from(2);
+        places_are_kept_from(3);
+    }
+
+    fn places_are_kept_from(version: usize) {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..version] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version).unwrap();
+        // PDF'in 2. sayfası boş olduğu için atlanmış. Satırlar belge sırasıyla durmuyor.
+        conn.execute_batch(
+            "INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO files VALUES
+                (5, 1, '/belgeler/a.pdf', 'a.pdf', 'pdf', 10, 1000, 1, NULL),
+                (6, 1, '/belgeler/b.docx', 'b.docx', 'docx', 10, 1000, 1, NULL);
+             INSERT INTO pages VALUES
+                (7, 5, 3, 'page', 'Kira üç'),
+                (8, 5, 1, 'page', 'Kira bir'),
+                (9, 6, 4, 'paragraph', 'Kira dört');
+             INSERT INTO pages_fts (rowid, text) VALUES
+                (7, 'kira uc'), (8, 'kira bir'), (9, 'kira dort');
+             INSERT INTO names_fts (rowid, name) VALUES (5, 'a.pdf'), (6, 'b.docx');",
+        )
+        .unwrap();
+
+        let mut index = Index::prepare(conn).unwrap();
+
+        assert_eq!(user_version(&index.conn), MIGRATIONS.len());
+        let pdf = [1, 3].map(|number| Place::Page { number });
+        assert_eq!(places(&index.preview(5, "kira").unwrap()), pdf);
+        let hits = index.search("kira", Some(DocKind::Pdf), 10).unwrap().hits;
+        assert_eq!(places(&hits[0].snippets), pdf);
+        assert_eq!(
+            places(&index.preview(6, "kira").unwrap()),
+            [Place::Paragraph { number: 4 }]
+        );
+        // Tarama bu bilgilere bakar; değişmedikleri için dosyalar yeniden okunmaz.
+        for stamp in index.file_stamps(1).unwrap() {
+            let values = (stamp.size, stamp.modified_ms, stamp.extractor_version);
+            assert_eq!(values, (10, 1000, 1));
+        }
+
+        // Eski kayıt yenisiyle değişebiliyor, silme tetikleyicisi çalışıyor.
+        index
+            .save_pages(&file(1, "/belgeler/b.docx"), &pages(&["yeni"]))
+            .unwrap();
+        assert_eq!(row_counts(&index), [2, 3, 3, 2]);
+        index.remove_folder(1).unwrap();
+        assert_eq!(row_counts(&index), [0, 0, 0, 0]);
     }
 
     #[test]
@@ -1330,10 +1412,15 @@ mod tests {
         let info = file(folder, "/belgeler/a.docx");
         index.save_pages(&info, &pages(&["eski"])).unwrap();
 
-        // Aynı numaralı iki sayfa kabul edilmez; yazma ikinci sayfada durur.
-        let mut broken = pages(&["yeni", "yeni"]);
-        broken[1].number = 1;
-        assert!(index.save_pages(&info, &broken).is_err());
+        // Bu tetikleyici yazmayı ikinci parçada durdurur.
+        index
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER stop BEFORE INSERT ON pages WHEN new.position = 2
+                 BEGIN SELECT RAISE(ABORT, 'dur'); END;",
+            )
+            .unwrap();
+        assert!(index.save_pages(&info, &pages(&["yeni", "yeni"])).is_err());
 
         assert_eq!(matching_texts(&index, "eski"), ["eski"]);
         assert!(matching_texts(&index, "yeni").is_empty());
@@ -1415,7 +1502,7 @@ mod tests {
             let hit = &result.hits[0];
             assert_eq!((hit.file_id, hit.match_count), (id, 1));
             assert!(!hit.name_only);
-            assert_eq!(hit.snippets[0].paragraph, Some(2));
+            assert_eq!(hit.snippets[0].place, Place::Paragraph { number: 2 });
         }
         // Tam ifade kelimenin yarısını kabul etmez, kelimeler yan yana olmalıdır.
         assert!(found_ids(&index, "\"kira sozlesme\"").is_empty());
@@ -1583,12 +1670,61 @@ mod tests {
         let (mut index, folder) = index_with_folder();
         let id = add(&mut index, folder, "/belgeler/a.docx", &["kira"; 5]);
         let found = index.preview(id, "kira").unwrap();
-        let numbers: Vec<_> = found.iter().map(|s| s.paragraph.unwrap()).collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+        assert_eq!(
+            places(&found),
+            [1, 2, 3, 4, 5].map(|number| Place::Paragraph { number })
+        );
 
         let long = add(&mut index, folder, "/belgeler/b.docx", &["kira"; 600]);
         assert_eq!(index.preview(long, "kira").unwrap().len(), PREVIEW_SNIPPETS);
         assert!(index.preview(999, "kira").unwrap().is_empty());
+    }
+
+    /// Slaytlı ve tablolu belge okuyan sahte okuyucu; gerçekleri sonraki işlerde gelecek.
+    struct FakeExtractor;
+
+    impl Extractor for FakeExtractor {
+        fn version(&self) -> u32 {
+            1
+        }
+
+        fn extract(&self, _path: &Path) -> Result<Vec<Page>, ExtractError> {
+            let row = |sheet: Option<&str>, number| Place::Row {
+                sheet: sheet.map(str::to_string),
+                number,
+            };
+            let name = "Ek".to_string();
+            let places = [
+                Place::Slide { number: 4 },
+                Place::Slide { number: 4 }, // aynı slaytın notu
+                row(Some("Sayfa1"), 42),
+                row(Some("Özet"), 2), // numara geri gider, belge sırası bozulmaz
+                row(Some("Özet"), 42),
+                row(None, 42),
+                Place::Section { name },
+                Place::None,
+            ];
+            Ok(places
+                .map(|place| Page {
+                    place,
+                    text: "Kira bedeli".to_string(),
+                })
+                .to_vec())
+        }
+    }
+
+    #[test]
+    fn every_kind_of_place_survives_the_index() {
+        let (mut index, folder) = index_with_folder();
+        let path = "/belgeler/a.docx";
+        let written = FakeExtractor.extract(Path::new(path)).unwrap();
+        let expected: Vec<Place> = written.iter().map(|page| page.place.clone()).collect();
+        let id = index.save_pages(&file(folder, path), &written).unwrap();
+
+        assert_eq!(places(&index.preview(id, "kira").unwrap()), expected);
+        let hit = &index.search("kira", None, 10).unwrap().hits[0];
+        assert_eq!(hit.match_count, expected.len());
+        assert_eq!(places(&hit.snippets), expected[..SEARCH_SNIPPETS]);
     }
 
     #[test]
@@ -1640,7 +1776,7 @@ mod tests {
 
         let hits = index.search("alacak", Some(DocKind::Pdf), 10).unwrap().hits;
         let snippet = &hits[0].snippets[0];
-        assert_eq!((snippet.page, snippet.paragraph), (Some(2), None));
+        assert_eq!(snippet.place, Place::Page { number: 2 });
         assert!(snippet.text.contains("işçilik alacağı hesaplanmıştır."));
     }
 }

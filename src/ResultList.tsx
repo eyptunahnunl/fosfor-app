@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { preview, SearchHit, Snippet } from "./api";
-import { dayLabel, folderLabel, KIND_NAMES, whereLabel } from "./text";
+import { dayLabel, folderLabel, KIND_NAMES, placeLabel } from "./text";
 import { rowId, Search } from "./useSearch";
 import { useGlide } from "./useGlide";
 import FileIcon from "./FileIcon";
@@ -100,7 +100,7 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
           {snippets.map((snippet, i) => (
             <li key={i}>
               <p><Marked {...snippet} /></p>
-              <span className="where">{whereLabel(snippet)}</span>
+              <span className="where">{placeLabel(snippet.place)}</span>
             </li>
           ))}
         </ol>

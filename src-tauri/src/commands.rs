@@ -427,7 +427,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
 
     use super::*;
-    use crate::extract::{Page, PageKind};
+    use crate::extract::{Page, Place};
     use crate::index::FileInfo;
     use crate::scanner::ScanState;
 
@@ -445,8 +445,7 @@ mod tests {
             extractor_version: 1,
         };
         let page = Page {
-            number: 1,
-            kind: PageKind::Paragraph,
+            place: Place::Paragraph { number: 1 },
             text: "Kira bedeli".to_string(),
         };
         index.save_pages(&info, &[page]).unwrap()
@@ -470,8 +469,7 @@ mod tests {
                     "snippets": [{
                         "text": "Kira bedeli",
                         "highlights": [{ "start": 0, "end": 4 }],
-                        "page": null,
-                        "paragraph": 1
+                        "place": { "kind": "paragraph", "number": 1 }
                     }],
                     "nameOnly": false
                 }],

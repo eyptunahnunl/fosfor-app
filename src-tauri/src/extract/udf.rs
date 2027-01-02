@@ -27,7 +27,7 @@ use quick_xml::events::{BytesStart, Event};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use super::{ExtractError, Extractor, Page, PageKind};
+use super::{ExtractError, Extractor, Page, Place};
 
 const VERSION: u32 = 1;
 
@@ -194,8 +194,7 @@ fn parse_content(xml: &str) -> Result<Vec<Page>, ExtractError> {
         .filter(|text| !text.trim().is_empty())
         .zip(1..)
         .map(|(text, number)| Page {
-            number,
-            kind: PageKind::Paragraph,
+            place: Place::Paragraph { number },
             text,
         })
         .collect();
@@ -293,7 +292,7 @@ mod tests {
     fn texts(xml: &str) -> Vec<String> {
         let pages = parse_content(xml).unwrap();
         for (page, number) in pages.iter().zip(1..) {
-            assert_eq!((page.number, page.kind), (number, PageKind::Paragraph));
+            assert_eq!(page.place, Place::Paragraph { number });
         }
         pages.into_iter().map(|page| page.text).collect()
     }
@@ -320,8 +319,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            pages.iter().map(|p| p.number).collect::<Vec<_>>(),
-            [1, 2, 3]
+            pages.into_iter().map(|p| p.place).collect::<Vec<_>>(),
+            [1, 2, 3].map(|number| Place::Paragraph { number })
         );
     }
 

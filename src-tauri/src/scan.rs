@@ -541,7 +541,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::extract::{Page, PageKind, init_pdfium};
+    use crate::extract::{Page, Place, init_pdfium};
 
     /// Dosyanın içeriğine göre davranan sahte okuyucu; hangi dosyaların okunduğunu tutar.
     #[derive(Default)]
@@ -562,8 +562,7 @@ mod tests {
                 "panik" => panic!("sahte okuyucu paniği"),
                 "io" => Err(ExtractError::Io),
                 text => Ok(vec![Page {
-                    number: 1,
-                    kind: PageKind::Paragraph,
+                    place: Place::Paragraph { number: 1 },
                     text: text.to_string(),
                 }]),
             }
