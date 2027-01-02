@@ -1,6 +1,8 @@
-import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DocKind, openFile, revealFile, ScanStatus, search, SearchResult } from "./api";
 import { moveSelection, scanMessage } from "./text";
+import { createSearchSession, EMPTY, SearchState, shownHit } from "./searchSession";
+import { useIndexVersion } from "./useIndex";
 import Preview from "./Preview";
 import ResultList, { optionId } from "./ResultList";
 
@@ -11,15 +13,6 @@ const KINDS: [DocKind | null, string][] = [
   ["pdf", "PDF"],
   ["udf", "UDF"],
 ];
-
-// result: null iken ya sorgu boştur ya da ilk yanıt beklenir.
-interface SearchState {
-  query: string;
-  result: SearchResult | null;
-  error: string | null;
-}
-
-const EMPTY: SearchState = { query: "", result: null, error: null };
 
 interface Props {
   active: boolean; // ekran görünürken true
@@ -36,35 +29,51 @@ function SearchScreen({ active, scan, banner, onSettings, onUnreadable }: Props)
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const indexVersion = useIndexVersion();
+
+  // Yanıt geldiğinde kullanıcının o anki seçimine bakılır.
+  const selection = useRef(selectedId);
+  selection.current = selectedId;
+  // Liste yenilenirken en üstte görünen satır; yenilemeden sonra aynı yerde tutulur.
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+
+  const [session] = useState(() =>
+    createSearchSession({
+      search: (query, kind) => search(query, kind, LIMIT),
+      selectedId: () => selection.current,
+      emit: (next) => {
+        anchor.current = topRow(list.current);
+        setState(next);
+      },
+    }),
+  );
 
   useEffect(() => {
     if (active) input.current?.focus();
   }, [active]);
 
+  useEffect(() => setActionError(null), [query, kind, active]);
+
+  // Tarama bitince, dizin değişince veya başka ekrandan dönünce açık sorgu yenilenir.
+  // Gizliyken aranmaz; dönünce `active` değiştiği için yenilenir.
   useEffect(() => {
-    setActionError(null);
-    if (!query.trim()) {
-      setState(EMPTY);
-      return;
+    if (!active) return;
+    session.request(query, kind);
+    return session.cancel;
+  }, [session, query, kind, active, scan?.state, indexVersion]);
+
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    const row = saved && document.getElementById(saved.id);
+    if (saved && row && list.current) {
+      list.current.scrollTop += row.getBoundingClientRect().top - saved.top;
     }
-    // Eski sorgunun geç gelen yanıtı yenisinin üstüne yazmasın.
-    let stale = false;
-    const timer = setTimeout(() => {
-      search(query, kind, LIMIT).then(
-        (result) => !stale && setState({ query, result, error: null }),
-        (error) => !stale && setState({ query, result: null, error: String(error) }),
-      );
-    }, 150);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
-    // Tarama bitince veya başka ekrandan dönünce dizin değişmiş olabilir.
-  }, [query, kind, active, scan?.state]);
+    anchor.current = null;
+  }, [state]);
 
   const hits = state.result?.hits ?? [];
-  // Seçili dosya listeden düştüyse ilk sonuç seçili sayılır.
-  const selected = hits.find((h) => h.fileId === selectedId) ?? hits[0] ?? null;
+  const selected = shownHit(hits, selectedId, state.pinned);
 
   function run(action: Promise<void>) {
     setActionError(null);
@@ -132,7 +141,7 @@ function SearchScreen({ active, scan, banner, onSettings, onUnreadable }: Props)
       {banner}
 
       <main className="panes">
-        <section className="pane" aria-label="Sonuçlar">
+        <section ref={list} className="pane" aria-label="Sonuçlar">
           <h1 className="hidden">Fosfor belge arama</h1>
           {state.error ? (
             <p className="message error" role="alert">{state.error}</p>
@@ -179,6 +188,16 @@ function SearchScreen({ active, scan, banner, onSettings, onUnreadable }: Props)
       </footer>
     </div>
   );
+}
+
+// Liste en üstteyse null döner: yeni sonuçlar görünsün.
+function topRow(pane: HTMLElement | null) {
+  if (!pane || pane.scrollTop === 0) return null;
+  const limit = pane.getBoundingClientRect().top;
+  const row = [...pane.querySelectorAll('[role="option"]')].find(
+    (r) => r.getBoundingClientRect().bottom > limit,
+  );
+  return row ? { id: row.id, top: row.getBoundingClientRect().top } : null;
 }
 
 function summary({ hits, total, indexed }: SearchResult): string {

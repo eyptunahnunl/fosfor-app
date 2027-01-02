@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { folderName, percentOf, scanMessage, updateMessage } from "./text";
 import type { Updater } from "./useUpdater";
+import { useIndexVersion } from "./useIndex";
 import Page from "./Page";
 
 interface Props {
@@ -33,10 +34,12 @@ function SettingsScreen({ scan, updater: { update, check, install }, onBack }: P
     [],
   );
 
-  // Tarama bitince dosya sayıları yenilenir.
+  const indexVersion = useIndexVersion();
+
+  // Tarama bitince ve dizin değişince dosya sayıları yenilenir.
   useEffect(() => {
     load();
-  }, [load, scan?.state]);
+  }, [load, scan?.state, indexVersion]);
 
   useEffect(() => {
     defaultFolders().then(setKnown, () => {});
