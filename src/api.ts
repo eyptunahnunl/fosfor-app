@@ -75,6 +75,27 @@ export interface AvailableUpdate {
   install(onProgress: (percent: number | null) => void): Promise<void>;
 }
 
+// Başlangıç görünümünün tipleri
+
+export interface RecentSearch {
+  query: string;
+  total: number; // son aramada bulunan belge sayısı
+}
+
+export interface RecentFile {
+  fileId: number;
+  path: string;
+  name: string;
+  kind: DocKind;
+  openedMs: number;
+}
+
+export interface IndexSummary {
+  indexed: number; // adı veya içi aranabilen belge sayısı
+  unreadable: number;
+  lastScanMs: number | null;
+}
+
 interface Commands {
   search(args: { query: string; kind: DocKind | null; limit: number }): Promise<SearchResult>;
   preview(args: { fileId: number; query: string }): Promise<Snippet[]>;
@@ -85,6 +106,12 @@ interface Commands {
   scan_start(): Promise<void>;
   scan_status(): Promise<ScanStatus>;
   list_unreadable(): Promise<UnreadableFile[]>;
+  // Başlangıç ekranı; hataları homeData.ts yutar.
+  recent_searches(): Promise<RecentSearch[]>;
+  add_recent_search(args: RecentSearch): Promise<void>;
+  clear_recent_searches(): Promise<void>;
+  recent_files(): Promise<RecentFile[]>;
+  index_summary(): Promise<IndexSummary>;
 }
 
 // --- Sahte katman: uydurma veri. Gerçek dosya, kişi veya yol içermez. ---
@@ -155,6 +182,108 @@ const FAKE_DOCS: FakeDoc[] = [
     modifiedMs: day(10, 21),
     parts: [], // taranmış PDF: yalnızca adı aranır
   },
+  {
+    fileId: 20,
+    path: "/home/ornek/Masaüstü/Davalar/2026-121/Islah dilekçesi.docx",
+    kind: "docx",
+    modifiedMs: day(12, 28),
+    parts: [
+      [2, "Bilirkişi raporu doğrultusunda kıdem tazminatı talebimizi artırıyor, eksik harcı süresinde tamamlıyoruz."],
+      [5, "Artırılan tazminat miktarına fesih tarihinden itibaren en yüksek mevduat faizi uygulanmalıdır."],
+    ],
+  },
+  {
+    fileId: 21,
+    path: "/home/ornek/Masaüstü/Davalar/2026-121/Gerekçeli karar.pdf",
+    kind: "pdf",
+    modifiedMs: day(12, 22),
+    parts: [
+      [2, "Davacının iş sözleşmesinin haklı neden olmaksızın feshedildiği tanık beyanlarıyla sabittir."],
+      [4, "Toplanan delillere göre davacının kıdem ve ihbar tazminatına hak kazandığı sonucuna varılmıştır."],
+      [5, "Manevi tazminat talebinin koşulları oluşmadığından bu kalemin reddine karar vermek gerekmiştir."],
+      [6, "Hükmedilen tazminatın davalıdan alınarak davacıya verilmesine, fazlaya ilişkin talebin reddine karar verildi."],
+      [7, "Kıdem tazminatına fesih tarihinden, ihbar tazminatına dava tarihinden itibaren faiz işletilecektir."],
+      [9, "Tazminat hesabına ilişkin bilirkişi raporu denetime elverişli bulunmuştur."],
+    ],
+  },
+  {
+    fileId: 22,
+    path: "/home/ornek/Masaüstü/Davalar/2026-098/İstinaf dilekçesi.udf",
+    kind: "udf",
+    modifiedMs: day(12, 15),
+    parts: [
+      [7, "İlk derece mahkemesi tazminat hesabında giydirilmiş ücreti değil çıplak ücreti esas almıştır."],
+      [12, "Zamanaşımı itirazımız gerekçede tartışılmamış, karar bu yönüyle eksik incelemeye dayanmıştır."],
+    ],
+  },
+  {
+    fileId: 23,
+    path: "/home/ornek/Masaüstü/Davalar/2026-098/Tanık listesi.udf",
+    kind: "udf",
+    modifiedMs: day(12, 9),
+    parts: [
+      [1, "Tanıklar, fazla mesai düzeni ve ücret ödemeleri konusunda dinletilecektir."],
+    ],
+  },
+  {
+    fileId: 24,
+    path: "/home/ornek/Belgeler/Sözleşmeler/Belirsiz süreli iş sözleşmesi.docx",
+    kind: "docx",
+    modifiedMs: day(12, 4),
+    parts: [
+      [8, "Taraflardan her biri, kanunda yazılı bildirim sürelerine uyarak iş sözleşmesini feshedebilir."],
+      [14, "Gizlilik yükümlülüğünün ihlali hâlinde işçi, doğan zararı tazminat olarak ödemeyi kabul eder."],
+    ],
+  },
+  {
+    fileId: 25,
+    path: "/home/ornek/Belgeler/Sözleşmeler/Hizmet sözleşmesi ek protokol.docx",
+    kind: "docx",
+    modifiedMs: day(11, 19),
+    parts: [
+      [3, "İşbu protokol, asıl sözleşmenin ayrılmaz parçasıdır ve imza tarihinde yürürlüğe girer."],
+    ],
+  },
+  {
+    fileId: 26,
+    path: "/home/ornek/Belgeler/İhtarnameler/Kira ihtarnamesi.udf",
+    kind: "udf",
+    modifiedMs: day(11, 12),
+    parts: [
+      [4, "Ödenmeyen kira bedellerinin otuz gün içinde yatırılmaması hâlinde sözleşme feshedilecek ve tahliye davası açılacaktır."],
+      [6, "Gecikmeden doğan tazminat hakkımız saklıdır."],
+    ],
+  },
+  {
+    fileId: 27,
+    path: "/home/ornek/Belgeler/İhtarnameler/Fesih bildirimi.docx",
+    kind: "docx",
+    modifiedMs: day(11, 6),
+    parts: [
+      [2, "İş sözleşmeniz, ekonomik nedenlerle bildirim süresinin sonunda feshedilmiştir."],
+      [3, "Kıdem tazminatınız ve kullanılmamış yıllık izin ücretiniz son çalışma gününde ödenecektir."],
+    ],
+  },
+  {
+    fileId: 28,
+    path: "/home/ornek/İndirilenler/Arabuluculuk son tutanağı.pdf",
+    kind: "pdf",
+    modifiedMs: day(11, 3),
+    parts: [
+      [1, "Taraflar kıdem tazminatı, ihbar tazminatı ve yıllık izin ücreti konusunda anlaşamamıştır."],
+    ],
+  },
+  {
+    fileId: 29,
+    path: "/home/ornek/İndirilenler/Emsal karar özeti.pdf",
+    kind: "pdf",
+    modifiedMs: day(10, 14),
+    parts: [
+      [1, "İşçinin istifa dilekçesi baskı altında alınmışsa tazminat hakkı ortadan kalkmaz."],
+      [2, "Zamanaşımı süresi, alacağın muaccel olduğu tarihten itibaren işlemeye başlar."],
+      [3, "Tazminata esas ücretin belirlenmesinde süreklilik gösteren yan ödemeler dikkate alınır."],
+    ],
+  },
 ];
 
 const FOLD: Record<string, string> = { ı: "i", ş: "s", ğ: "g", ü: "u", ö: "o", ç: "c", â: "a", î: "i", û: "u" };
@@ -188,15 +317,18 @@ function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
 
 const queryWords = (query: string): string[] => fold(query).match(/[a-z0-9]+/g) ?? [];
 
-// Tarayıcıda ilk açılışı görmek için adrese ?ilk ekleyin.
-const firstRun = typeof location !== "undefined" && location.search.includes("ilk");
+// Tarayıcıda ilk açılışı görmek için adrese ?ilk, son arama ve belgelerin boş halini
+// görmek için ?yeni ekleyin.
+const address = typeof location === "undefined" ? "" : location.search;
+const firstRun = address.includes("ilk");
+const noHistory = firstRun || address.includes("yeni");
 
 let fakeFolders: Folder[] = firstRun
   ? []
   : [
-      { id: 1, path: "/home/ornek/Masaüstü", available: true, fileCount: 4 },
-      { id: 2, path: "/home/ornek/Belgeler", available: true, fileCount: 1 },
-      { id: 3, path: "/home/ornek/İndirilenler", available: false, fileCount: 1 },
+      { id: 1, path: "/home/ornek/Masaüstü", available: true, fileCount: 9 },
+      { id: 2, path: "/home/ornek/Belgeler", available: true, fileCount: 5 },
+      { id: 3, path: "/home/ornek/İndirilenler", available: false, fileCount: 3 },
     ];
 let nextFolderId = 4;
 
@@ -222,6 +354,21 @@ function setFakeScan(status: ScanStatus) {
   scanListeners.forEach((listener) => listener(status));
 }
 
+const HOUR = 3_600_000;
+
+let fakeSearches: RecentSearch[] = noHistory
+  ? []
+  : [
+      { query: "kıdem tazminatı", total: 6 },
+      { query: "zamanaşımı", total: 3 },
+      { query: '"haklı neden"', total: 2 },
+      { query: "fazla mesai", total: 3 },
+    ];
+
+// [dosya, kaç saat önce açıldı]
+const fakeOpened: [number, number][] = noHistory ? [] : [[21, 2], [1, 5], [26, 26], [22, 70]];
+let fakeOpenedMs = fakeOpened.map(([fileId, hours]) => ({ fileId, openedMs: Date.now() - hours * HOUR }));
+
 const indexListeners = new Set<() => void>();
 
 // Sahte dizin değişikliği: listenin başına uydurma bir belge ekler ve olayı yayar.
@@ -237,7 +384,7 @@ export function fakeIndexChanged() {
   });
   indexListeners.forEach((listener) => listener());
 }
-if (typeof window !== "undefined") Object.assign(window, { fakeIndexChanged });
+if (typeof window !== "undefined" && !isTauri()) Object.assign(window, { fakeIndexChanged });
 
 // Hata durumunu denemek için arama kutusuna "hata" yazın.
 const fakeCommands: Commands = {
@@ -268,7 +415,9 @@ const fakeCommands: Commands = {
     const doc = FAKE_DOCS.find((d) => d.fileId === fileId);
     return doc ? fakeSnippets(doc, queryWords(query)) : [];
   },
-  async open_file() {},
+  async open_file({ fileId }) {
+    fakeOpenedMs = [{ fileId, openedMs: Date.now() }, ...fakeOpenedMs.filter((f) => f.fileId !== fileId)];
+  },
   async list_folders() {
     return [...fakeFolders];
   },
@@ -297,6 +446,28 @@ const fakeCommands: Commands = {
   async list_unreadable() {
     return fakeUnreadable;
   },
+  async recent_searches() {
+    return fakeSearches;
+  },
+  async add_recent_search(entry) {
+    fakeSearches = [entry, ...fakeSearches.filter((s) => s.query !== entry.query)].slice(0, 6);
+  },
+  async clear_recent_searches() {
+    fakeSearches = [];
+  },
+  async recent_files() {
+    return fakeOpenedMs.slice(0, 6).flatMap(({ fileId, openedMs }) => {
+      const doc = FAKE_DOCS.find((d) => d.fileId === fileId);
+      return doc ? [{ fileId, path: doc.path, name: fileName(doc.path), kind: doc.kind, openedMs }] : [];
+    });
+  },
+  async index_summary() {
+    return {
+      indexed: FAKE_DOCS.length,
+      unreadable: fakeUnreadable.length,
+      lastScanMs: Date.now() - HOUR / 3,
+    };
+  },
 };
 
 // --- Sahte katmanın sonu ---
@@ -314,6 +485,11 @@ const realCommands: Commands = {
   scan_start: () => invoke("scan_start"),
   scan_status: () => invoke("scan_status"),
   list_unreadable: () => invoke("list_unreadable"),
+  recent_searches: () => invoke("recent_searches"),
+  add_recent_search: (args) => invoke("add_recent_search", { ...args }),
+  clear_recent_searches: () => invoke("clear_recent_searches"),
+  recent_files: () => invoke("recent_files"),
+  index_summary: () => invoke("index_summary"),
 };
 
 const commands: Commands = USE_FAKE ? fakeCommands : realCommands;
@@ -328,6 +504,11 @@ export const removeFolder = (id: number) => commands.remove_folder({ id });
 export const scanStart = () => commands.scan_start();
 export const scanStatus = () => commands.scan_status();
 export const listUnreadable = () => commands.list_unreadable();
+export const recentSearches = () => commands.recent_searches();
+export const addRecentSearch = (query: string, total: number) => commands.add_recent_search({ query, total });
+export const clearRecentSearches = () => commands.clear_recent_searches();
+export const recentFiles = () => commands.recent_files();
+export const indexSummary = () => commands.index_summary();
 
 // Dinlemeyi bırakan işlevi döner.
 export async function onScanProgress(listener: (status: ScanStatus) => void): Promise<() => void> {

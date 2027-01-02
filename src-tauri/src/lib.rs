@@ -54,7 +54,12 @@ pub fn run() {
             commands::remove_folder,
             commands::scan_start,
             commands::scan_status,
-            commands::list_unreadable
+            commands::list_unreadable,
+            commands::recent_searches,
+            commands::add_recent_search,
+            commands::clear_recent_searches,
+            commands::recent_files,
+            commands::index_summary
         ])
         .build(tauri::generate_context!())
         .expect("Tauri uygulaması başlatılamadı")

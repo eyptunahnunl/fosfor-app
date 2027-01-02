@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::index::{DocKind, Folder, Index, SearchResult, UnreadableFile};
+use crate::index::{
+    DocKind, Folder, Index, IndexSummary, RecentFile, RecentSearch, SearchResult, UnreadableFile,
+};
 use crate::scan::{scan, scan_changes};
 use crate::scanner::{ScanStatus, Scanner, Work};
 use crate::snippet::Snippet;
@@ -108,7 +110,12 @@ impl Ready {
                 let folders = index.list_folders().map_err(text)?;
                 match work {
                     Work::Full => {
-                        scan(&folders, &mut index, cancel, on_progress).map_err(text)?;
+                        let result =
+                            scan(&folders, &mut index, cancel, on_progress).map_err(text)?;
+                        // Yarıda kalan tarama "son tarama" sayılmaz.
+                        if !result.cancelled {
+                            index.set_last_scan(now_ms()).map_err(text)?;
+                        }
                     }
                     Work::Changes(changes) => {
                         scan_changes(&folders, changes, &mut index, cancel).map_err(text)?;
@@ -181,6 +188,13 @@ impl Ready {
             Ok(())
         })
     }
+}
+
+/// Unix zamanı, milisaniye.
+fn now_ms() -> i64 {
+    // Saat 1970 öncesine ayarlıysa 0 sayılır.
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |time| time.as_millis() as i64)
 }
 
 /// Dizin belgelerin metnini içerir; bilgisayardaki öbür kullanıcılar okuyamasın.
@@ -318,7 +332,17 @@ pub fn open_file(app: AppHandle, state: State<AppState>, file_id: i64) -> Result
     let path = existing_path(&*state.ready()?.index()?, file_id)?;
     app.opener()
         .open_path(path, None::<&str>)
-        .map_err(|error| format!("Dosya açılamadı: {error}"))
+        .map_err(|error| format!("Dosya açılamadı: {error}"))?;
+    // Belge açıldı; "son açılanlar"a yazılamaması kullanıcıya hata olarak gösterilmez.
+    let recorded = state
+        .ready()?
+        .index()?
+        .record_opened(file_id, now_ms())
+        .map_err(text);
+    if let Err(error) = recorded {
+        eprintln!("{error}");
+    }
+    Ok(())
 }
 
 fn existing_path(index: &Index, file_id: i64) -> Result<String, String> {
@@ -365,6 +389,39 @@ pub fn list_unreadable(state: State<AppState>) -> Result<Vec<UnreadableFile>, St
     state.ready()?.index()?.list_unreadable().map_err(text)
 }
 
+#[tauri::command(async)]
+pub fn recent_searches(state: State<AppState>) -> Result<Vec<RecentSearch>, String> {
+    state.ready()?.index()?.recent_searches().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn add_recent_search(state: State<AppState>, query: String, total: u64) -> Result<(), String> {
+    state
+        .ready()?
+        .index()?
+        .add_recent_search(&query, total)
+        .map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn clear_recent_searches(state: State<AppState>) -> Result<(), String> {
+    state
+        .ready()?
+        .index()?
+        .clear_recent_searches()
+        .map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn recent_files(state: State<AppState>) -> Result<Vec<RecentFile>, String> {
+    state.ready()?.index()?.recent_files().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn index_summary(state: State<AppState>) -> Result<IndexSummary, String> {
+    state.ready()?.index()?.summary().map_err(text)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -372,6 +429,7 @@ mod tests {
     use super::*;
     use crate::extract::{Page, PageKind};
     use crate::index::FileInfo;
+    use crate::scanner::ScanState;
 
     fn open(dir: &Path) -> Result<Ready, String> {
         Ready::open(dir, Timing::default(), |_| {}, || {})
@@ -421,6 +479,49 @@ mod tests {
                 "indexed": 1
             })
         );
+    }
+
+    #[test]
+    fn home_json_matches_the_contract() {
+        let mut index = Index::open_in_memory().unwrap();
+        let id = add_file(&mut index, "/belgeler/a.docx");
+        index.add_recent_search("kira", 1).unwrap();
+        index.record_opened(id, 7).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(index.recent_searches().unwrap()).unwrap(),
+            serde_json::json!([{ "query": "kira", "total": 1 }])
+        );
+        assert_eq!(
+            serde_json::to_value(index.recent_files().unwrap()).unwrap(),
+            serde_json::json!([{
+                "fileId": id,
+                "path": "/belgeler/a.docx",
+                "name": "a.docx",
+                "kind": "docx",
+                "openedMs": 7
+            }])
+        );
+        assert_eq!(
+            serde_json::to_value(index.summary().unwrap()).unwrap(),
+            serde_json::json!({ "indexed": 1, "unreadable": 0, "lastScanMs": null })
+        );
+    }
+
+    #[test]
+    fn finished_scan_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().join("belgeler");
+        fs::create_dir(&documents).unwrap();
+        let ready = open(&dir.path().join("veri")).unwrap();
+        ready.add_folder(documents.to_str().unwrap()).unwrap();
+        let before = now_ms();
+        ready.scanner.start().unwrap();
+        while ready.scanner.status().state != ScanState::Idle {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let finished = ready.index().unwrap().summary().unwrap().last_scan_ms;
+        assert!(finished.unwrap() >= before);
     }
 
     #[test]

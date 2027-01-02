@@ -59,7 +59,7 @@ Klasör izleme
 
 Arayüz
 - [ ] Yeni tasarım: Sade Sayfa (#67)
-- [ ] Son aramalar, son açılan belgeler, dizin özeti komutları (#68)
+- [x] Son aramalar, son açılan belgeler, dizin özeti komutları (#68)
 
 OCR
 - [x] Tesseract'ı üç platformda paketle, taranmış PDF sayfasını oku (#66)
