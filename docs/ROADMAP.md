@@ -63,7 +63,7 @@ Arayüz
 
 OCR
 - [x] Tesseract'ı üç platformda paketle, taranmış PDF sayfasını oku (#66)
-- [ ] Taranmış belgeleri arka planda oku ve dizine yaz (#70)
+- [x] Taranmış belgeleri arka planda oku ve dizine yaz (#70)
 - [ ] Arayüzde OCR ilerlemesi ve "taramadan okundu" işareti (#71)
 
 Belge biçimleri

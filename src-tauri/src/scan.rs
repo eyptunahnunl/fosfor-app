@@ -483,6 +483,17 @@ fn modified_ms(metadata: &Metadata) -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
+/// Dosya dizine yazıldığı gibi mi duruyor ve açılabilir mi? Değişmiş dosyayı tarama, yalnızca
+/// bulutta kalanı da kullanıcı indirince izleme ele alır.
+pub fn is_as_indexed(path: &Path, size: u64, modified: i64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_file()
+            && !is_online_only(&metadata)
+            && metadata.len() == size
+            && modified_ms(&metadata) == modified
+    })
+}
+
 fn remove_missing(
     index: &Index,
     known: &HashMap<String, FileStamp>,

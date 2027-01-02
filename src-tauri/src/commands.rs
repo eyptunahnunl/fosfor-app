@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +18,9 @@ use crate::index::{
     DocKind, Folder, Index, IndexSummary, RecentFile, RecentSearch, SearchResult, UnreadableFile,
     UnsupportedCount,
 };
-use crate::scan::{scan, scan_changes};
+use crate::ocr::Ocr;
+use crate::ocr_queue::{self, OcrStatus};
+use crate::scan::{Progress, scan, scan_changes};
 use crate::scanner::{ScanStatus, Scanner, Work};
 use crate::snippet::Snippet;
 use crate::watcher::{FolderWatcher, Timing};
@@ -38,6 +40,9 @@ struct Ready {
     index: Mutex<Index>,
     scanner: Scanner,
     watcher: FolderWatcher,
+    /// Tesseract bulundu mu?
+    ocr_available: bool,
+    notify_ocr: Arc<dyn Fn(OcrStatus) + Send + Sync>,
 }
 
 impl AppState {
@@ -48,7 +53,9 @@ impl AppState {
                 .map_err(|error| format!("Uygulamanın veri klasörü bulunamadı: {error}"))
                 .and_then(|dir| {
                     // Pencere yoksa (kapanış sırasında) bildirimler düşer, önemi yok.
-                    let (progress, change) = (app.clone(), app.clone());
+                    let (progress, change, ocr_progress) = (app.clone(), app.clone(), app.clone());
+                    let resources = app.path().resource_dir().ok();
+                    let ocr = resources.and_then(|dir| Ocr::open(&dir.join("tesseract")));
                     Ready::open(
                         &dir,
                         Timing::default(),
@@ -58,6 +65,10 @@ impl AppState {
                         at_most_every(CHANGE_EVERY, move || {
                             let _ = change.emit("index-changed", ());
                         }),
+                        ocr,
+                        move |status| {
+                            let _ = ocr_progress.emit("ocr-progress", status);
+                        },
                     )
                 }),
         )
@@ -94,6 +105,8 @@ impl Ready {
         timing: Timing,
         notify: impl Fn(ScanStatus) + Send + Sync + 'static,
         on_change: impl Fn() + Clone + Send + Sync + 'static,
+        ocr: Option<Ocr>,
+        notify_ocr: impl Fn(OcrStatus) + Send + Sync + 'static,
     ) -> Result<Ready, String> {
         fs::create_dir_all(dir)
             .map_err(|error| format!("Uygulamanın veri klasörü oluşturulamadı: {error}"))?;
@@ -103,6 +116,9 @@ impl Ready {
         index.set_on_change(on_change.clone());
         let unreadable = index.counts().map_err(text)?.unreadable;
 
+        let ocr_available = ocr.is_some();
+        let notify_ocr: Arc<dyn Fn(OcrStatus) + Send + Sync> = Arc::new(notify_ocr);
+        let report_ocr = Arc::clone(&notify_ocr);
         let scanner = Scanner::new(
             unreadable,
             move |work, cancel, on_progress| {
@@ -121,16 +137,37 @@ impl Ready {
                     Work::Changes(changes) => {
                         scan_changes(&folders, changes, &mut index, cancel).map_err(text)?;
                     }
+                    Work::Scans => {
+                        let Some(ocr) = &ocr else {
+                            return Err("Tesseract bulunamadı.".to_string());
+                        };
+                        let workers = ocr_queue::worker_count();
+                        ocr_queue::read_scans(&mut index, ocr, workers, cancel, |index, status| {
+                            report_ocr(status);
+                            if let Ok(counts) = index.counts() {
+                                on_progress(Progress {
+                                    unreadable: counts.unreadable,
+                                    ..Progress::default()
+                                });
+                            }
+                        })
+                        .map_err(text)?;
+                    }
                 }
                 Ok(index.counts().map_err(text)?.unreadable)
             },
             notify,
         );
+        if ocr_available {
+            scanner.enable_ocr();
+        }
         let watcher = FolderWatcher::start(scanner.clone(), timing);
         let ready = Ready {
             index: Mutex::new(index),
             scanner,
             watcher,
+            ocr_available,
+            notify_ocr,
         };
         ready.watch_folders(&*ready.index()?)?;
         Ok(ready)
@@ -157,6 +194,23 @@ impl Ready {
         let folders = index.list_folders().map_err(text)?;
         let paths = folders.into_iter().map(|f| PathBuf::from(f.path)).collect();
         self.watcher.set_folders(paths);
+        Ok(())
+    }
+
+    fn ocr_status(&self) -> Result<OcrStatus, String> {
+        let reading = self.scanner.is_reading_scans();
+        ocr_queue::status(&*self.index()?, self.ocr_available, reading).map_err(text)
+    }
+
+    /// Duraklatma dizine yazılır; program yeniden açılınca da sürer.
+    fn pause_ocr(&self, paused: bool) -> Result<(), String> {
+        self.index()?.set_ocr_paused(paused).map_err(text)?;
+        if paused {
+            self.scanner.interrupt_scans();
+        } else {
+            self.scanner.read_scans();
+        }
+        (self.notify_ocr)(self.ocr_status()?);
         Ok(())
     }
 
@@ -428,6 +482,21 @@ pub fn unsupported_summary(state: State<AppState>) -> Result<Vec<UnsupportedCoun
     state.ready()?.index()?.unsupported_summary().map_err(text)
 }
 
+#[tauri::command(async)]
+pub fn ocr_status(state: State<AppState>) -> Result<OcrStatus, String> {
+    state.ready()?.ocr_status()
+}
+
+#[tauri::command(async)]
+pub fn ocr_pause(state: State<AppState>) -> Result<(), String> {
+    state.ready()?.pause_ocr(true)
+}
+
+#[tauri::command(async)]
+pub fn ocr_resume(state: State<AppState>) -> Result<(), String> {
+    state.ready()?.pause_ocr(false)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -438,7 +507,7 @@ mod tests {
     use crate::scanner::ScanState;
 
     fn open(dir: &Path) -> Result<Ready, String> {
-        Ready::open(dir, Timing::default(), |_| {}, || {})
+        Ready::open(dir, Timing::default(), |_| {}, || {}, None, |_| {})
     }
 
     fn add_file(index: &mut Index, path: &str) -> i64 {
@@ -475,9 +544,11 @@ mod tests {
                     "snippets": [{
                         "text": "Kira bedeli",
                         "highlights": [{ "start": 0, "end": 4 }],
-                        "place": { "kind": "paragraph", "number": 1 }
+                        "place": { "kind": "paragraph", "number": 1 },
+                        "scanned": false
                     }],
-                    "nameOnly": false
+                    "nameOnly": false,
+                    "scanned": false
                 }],
                 "total": 1,
                 "indexed": 1
@@ -678,6 +749,8 @@ mod tests {
                 let _ = sender.send(status);
             },
             || {},
+            None,
+            |_| {},
         )
         .unwrap();
 
@@ -753,6 +826,8 @@ mod tests {
                 let _ = sender.send(status);
             },
             || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let mut ids = Vec::new();
@@ -836,6 +911,8 @@ mod tests {
             move || {
                 let _ = change_sender.lock().unwrap().send(());
             },
+            None,
+            |_| {},
         )
         .unwrap();
         // Dosya yolu (klasöre göre) → okunamama nedeni.
@@ -925,5 +1002,76 @@ mod tests {
     fn copy_into(fixtures: &Path, dir: &Path, name: &str) {
         let content = fs::read(fixtures.join("sozlesme.docx")).unwrap();
         fs::write(dir.join(name), content).unwrap();
+    }
+
+    /// Gerçek programdaki akış: tarama biter, taranmış belge arka planda okunur.
+    #[test]
+    fn scanned_documents_are_read_after_the_scan() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        crate::extract::init_pdfium(&root.join("pdfium"));
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().join("belgeler");
+        fs::create_dir(&documents).unwrap();
+        for name in ["temiz.pdf", "karma.pdf"] {
+            fs::copy(
+                root.join("tests/fixtures/ocr").join(name),
+                documents.join(name),
+            )
+            .unwrap();
+        }
+        let (sender, statuses) = channel();
+        let open = |ocr| {
+            let sender = sender.clone();
+            Ready::open(
+                &dir.path().join("veri"),
+                Timing::default(),
+                |_| {},
+                || {},
+                ocr,
+                move |status| {
+                    let _ = sender.send(status);
+                },
+            )
+            .unwrap()
+        };
+
+        // Tesseract yoksa program OCR'sız çalışır.
+        let ready = open(None);
+        ready.add_folder(documents.to_str().unwrap()).unwrap();
+        ready.scanner.start().unwrap();
+        wait_until("tarama", || {
+            ready.index().unwrap().counts().unwrap().indexed == 1
+        });
+        let state = |ready: &Ready| ready.ocr_status().unwrap().state;
+        assert_eq!(state(&ready), ocr_queue::OcrState::Unavailable);
+        ready.shut_down(SHUT_DOWN_WAIT);
+        drop(ready);
+
+        // Duraklatma program kapanıp açılınca da sürer.
+        let ready = open(Ocr::open(&root.join("tesseract")));
+        ready.pause_ocr(true).unwrap();
+        ready.scanner.start().unwrap();
+        wait_until("tarama", || {
+            ready.scanner.status().state == crate::scanner::ScanState::Idle
+        });
+        ready.shut_down(SHUT_DOWN_WAIT);
+        drop(ready);
+        let ready = open(Ocr::open(&root.join("tesseract")));
+        assert_eq!(state(&ready), ocr_queue::OcrState::Paused);
+        assert_eq!(ready.scanner.status().unreadable, 1);
+
+        ready.pause_ocr(false).unwrap();
+        wait_until("OCR", || {
+            let status = ready.ocr_status().unwrap();
+            status.pages_done == 3 && status.pages_waiting == 0
+        });
+        wait_until("okunamayan sayısı", || {
+            ready.scanner.status().unreadable == 0
+        });
+        let found = ready.index().unwrap().search("sozlesme", None, 10).unwrap();
+        assert!(found.hits[0].scanned);
+        let seen: Vec<_> = statuses.try_iter().map(|status| status.state).collect();
+        assert!(seen.contains(&ocr_queue::OcrState::Reading), "{seen:?}");
+        assert!(seen.contains(&ocr_queue::OcrState::Paused), "{seen:?}");
     }
 }

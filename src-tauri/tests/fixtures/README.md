@@ -32,6 +32,8 @@ Nedenler `docs/ARCHITECTURE.md` içindeki `UnreadableFile.reason` değerleridir.
 | `temiz.pdf` | 300 dpi, siyah beyaz |
 | `egik.pdf` | 200 dpi, 1,5 derece eğik, bulanık, gürültülü, JPEG |
 | `dusuk.pdf` | 110 dpi, gürültülü, JPEG |
+| `karma.pdf` | 1. sayfa 4 derece eğik tarama, 2. metin, 3. boş, 4. yan yatmış tarama |
+| `resim.pdf` | Yazı içermeyen, fotoğrafa benzeyen sayfa |
 
 ## Beklenen metinler
 
