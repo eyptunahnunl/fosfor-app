@@ -22,7 +22,7 @@ trait Extractor {
 }
 ```
 
-Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. PDF için sayfa, .docx ve UDF için paragraf numarası saklanır. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
+Uzantıya göre seçilir. Yeni dosya türü yeni bir modüldür. Her okuyucunun sürüm numarası vardır; değişince yalnızca o tür yeniden dizinlenir. Okuyucu metni parçalara böler; her parça belgedeki yerini (`Place`) taşır: PDF'te sayfa, .docx ve UDF'de paragraf; slayt, tablo satırı ve adlı bölüm yeni biçimler için hazırdır. Parçalar belge sırasıyla döner, aynı yer birden çok parçada geçebilir. Numaralar 1'den başlar; tablo hücrelerindeki paragraflar belge sırasıyla sayılır, boş paragraflar sayılmaz. Boş PDF sayfası atlanır ama numarası korunur.
 
 pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüphane açılışta paketteki `pdfium/` klasöründen yüklenir; yüklenemezse PDF'ler `io` nedeniyle okunamayanlara düşer.
 
@@ -51,7 +51,7 @@ pdfium iş parçacığı güvenli değildir: aynı anda tek PDF okunur. Kütüph
 ## Dizin ve tarama
 
 - Şema sürümü `user_version` ile tutulur. Değişiklik, `index.rs` içindeki göç listesinin sonuna yeni adım olarak eklenir; yayımlanmış adım değiştirilmez. Dizin daha yeni bir sürümle yazılmışsa dokunulmaz, hata verilir.
-- Tablolar: `folders`, `files`, `pages` (özgün metin); `pages_fts` ve `names_fts` (sadeleştirilmiş metin ve dosya adının kelime dizini); `recent_searches`, `recent_files`, `last_scan` (başlangıç ekranı). FTS satırlarını silme tetikleyicileri temizler.
+- Tablolar: `folders`, `files`, `pages` (özgün metin ve yeri; `position` belge sırası, `kind`, `number` ve `name` gösterilen yerdir); `pages_fts` ve `names_fts` (sadeleştirilmiş metin ve dosya adının kelime dizini); `recent_searches`, `recent_files`, `last_scan` (başlangıç ekranı). FTS satırlarını silme tetikleyicileri temizler.
 - Okunan dosya `reading` tablosunda işaretlenir, okuma bitince işaret silinir. Tarama başlarken işareti kalmış dosya, program onu okurken çökmüş demektir: `corrupt` olur ve değişmedikçe yeniden okunmaz. Normal kapanış işareti siler.
 - Yeniden okunan dosyanın kimliği (`fileId`) değişmez. Okunamayan dosya da `files` içinde durur ve adıyla bulunur.
 - Açılışta boyut ve değiştirilme tarihi karşılaştırılır; yalnızca yeni ve değişen dosyalar okunur.
@@ -104,11 +104,17 @@ type DocKind = "docx" | "pdf" | "udf";
 // start ve end, text içinde UTF-16 birimi cinsindendir; JS'te text.slice(start, end) eşleşmeyi verir.
 interface Highlight { start: number; end: number }
 
+// Cümlenin belgedeki yeri. Türkçe etiketi arayüz üretir ("Slayt 4", "Sayfa1, satır 42").
+type Place =
+  | { kind: "page" | "paragraph" | "slide"; number: number } // PDF | docx ve UDF | sunum
+  | { kind: "row"; sheet: string | null; number: number }    // tablo; CSV'de sheet null'dır
+  | { kind: "section"; name: string }                        // numarasıyla değil adıyla gösterilen bölüm
+  | { kind: "none" };                                        // gösterilecek yer yok
+
 interface Snippet {
   text: string;            // özgün metinden cümle
   highlights: Highlight[];
-  page: number | null;      // PDF
-  paragraph: number | null; // docx ve UDF
+  place: Place;
 }
 
 interface SearchHit {

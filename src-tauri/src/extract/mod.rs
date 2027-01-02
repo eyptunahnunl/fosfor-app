@@ -14,19 +14,30 @@ pub use pdf::{PageImage, init_pdfium, render_pdf_page};
 /// Belgenin aranabilir bir parçası.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
-    /// 1'den başlar.
-    pub number: u32,
-    pub kind: PageKind,
+    pub place: Place,
     pub text: String,
 }
 
-/// `Page::number` neyi sayıyor?
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PageKind {
+/// Parçanın belgedeki yeri. Numaralar 1'den başlar. Aynı yer birden çok parçada
+/// geçebilir (slaytın metni ve notu); belge sırası, parçaların listedeki sırasıdır.
+///
+/// Her tür yalnızca kendi alanlarını taşır. `tag = "kind"` JSON'da türü de alan yapar:
+/// `{"kind": "slide", "number": 4}`. Etiketin Türkçesini arayüz yazar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Place {
     /// PDF sayfası
-    Page,
+    Page { number: u32 },
     /// docx veya UDF paragrafı
-    Paragraph,
+    Paragraph { number: u32 },
+    /// Sunum slaytı
+    Slide { number: u32 },
+    /// Tablo satırı. `sheet` çalışma sayfasının adıdır; CSV'de yoktur.
+    Row { sheet: Option<String>, number: u32 },
+    /// Numarasıyla değil adıyla gösterilen bölüm (e-postanın eki gibi)
+    Section { name: String },
+    /// Gösterilecek bir yer yok.
+    None,
 }
 
 /// Dosyanın okunamama nedeni. JSON karşılıkları (`no_text` gibi),
@@ -61,6 +72,7 @@ pub trait Extractor {
     /// Okuyucunun çıktısı değişince artar; o türdeki dosyalar yeniden dizinlenir.
     fn version(&self) -> u32;
 
+    /// Parçalar belge sırasıyla döner; önizleme bu sırayı korur.
     fn extract(&self, path: &Path) -> Result<Vec<Page>, ExtractError>;
 }
 
@@ -90,6 +102,36 @@ mod tests {
         assert!(extractor_for(Path::new("a.pdf")).is_some());
         assert!(extractor_for(Path::new("a.txt")).is_none());
         assert!(extractor_for(Path::new("docx")).is_none());
+    }
+
+    #[test]
+    fn konum_jsonu_sozlesmeyle_ayni() {
+        let sheet = Some("Sayfa1".to_string());
+        let name = "Ek".to_string();
+        let all = [
+            Place::Page { number: 3 },
+            Place::Paragraph { number: 9 },
+            Place::Slide { number: 4 },
+            Place::Row { sheet, number: 42 },
+            Place::Row {
+                sheet: None,
+                number: 42,
+            },
+            Place::Section { name },
+            Place::None,
+        ];
+        assert_eq!(
+            serde_json::to_value(all).unwrap(),
+            serde_json::json!([
+                { "kind": "page", "number": 3 },
+                { "kind": "paragraph", "number": 9 },
+                { "kind": "slide", "number": 4 },
+                { "kind": "row", "sheet": "Sayfa1", "number": 42 },
+                { "kind": "row", "sheet": null, "number": 42 },
+                { "kind": "section", "name": "Ek" },
+                { "kind": "none" }
+            ])
+        );
     }
 
     #[test]

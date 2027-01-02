@@ -17,11 +17,17 @@ export interface Highlight {
   end: number;
 }
 
+// Cümlenin belgedeki yeri. Ekrandaki karşılığını text.ts içindeki placeLabel yazar.
+export type Place =
+  | { kind: "page" | "paragraph" | "slide"; number: number }
+  | { kind: "row"; sheet: string | null; number: number } // CSV'de sheet null'dır
+  | { kind: "section"; name: string }
+  | { kind: "none" };
+
 export interface Snippet {
   text: string;
   highlights: Highlight[];
-  page: number | null;
-  paragraph: number | null;
+  place: Place;
 }
 
 export interface SearchHit {
@@ -306,11 +312,10 @@ function findHighlights(text: string, words: string[]): Highlight[] {
 
 function fakeSnippets(doc: FakeDoc, words: string[]): Snippet[] {
   return doc.parts
-    .map(([n, text]) => ({
+    .map(([number, text]): Snippet => ({
       text,
       highlights: findHighlights(text, words),
-      page: doc.kind === "pdf" ? n : null,
-      paragraph: doc.kind === "pdf" ? null : n,
+      place: { kind: doc.kind === "pdf" ? "page" : "paragraph", number },
     }))
     .filter((s) => s.highlights.length > 0);
 }

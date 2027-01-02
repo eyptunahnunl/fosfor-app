@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::extract::{Page, PageKind};
+use crate::extract::{Page, Place};
 use crate::normalize::{Term, is_combining_mark, normalize};
 
 /// Bir parçanın en çok kaç karakter olacağı. Daha uzun cümlenin yalnızca eşleşme çevresi alınır.
@@ -27,8 +27,7 @@ pub struct Highlight {
 pub struct Snippet {
     pub text: String,
     pub highlights: Vec<Highlight>,
-    pub page: Option<u32>,
-    pub paragraph: Option<u32>,
+    pub place: Place,
 }
 
 /// Terimlerin metinde geçtiği yerler, baştan sona ve çakışmadan. Ön ek eşleşmesinde
@@ -140,8 +139,7 @@ pub fn snippets(page: &Page, matches: &[Range<usize>], limit: usize) -> Vec<Snip
                     end: utf16_len(&text[range.start..m.end.min(range.end)]),
                 })
                 .collect(),
-            page: (page.kind == PageKind::Page).then_some(page.number),
-            paragraph: (page.kind == PageKind::Paragraph).then_some(page.number),
+            place: page.place.clone(),
         });
         previous_end = range.end;
         rest = after;
@@ -249,8 +247,7 @@ mod tests {
 
     fn page(text: &str) -> Page {
         Page {
-            number: 4,
-            kind: PageKind::Paragraph,
+            place: Place::Paragraph { number: 4 },
             text: text.to_string(),
         }
     }
@@ -275,7 +272,7 @@ mod tests {
         let found = run("Kira Sözleşmesi ve alacağı.", "sozlesme alacak");
         assert_eq!(found.len(), 1);
         assert_eq!(highlighted(&found[0]), ["Sözleşmesi", "alacağı"]);
-        assert_eq!((found[0].page, found[0].paragraph), (None, Some(4)));
+        assert_eq!(found[0].place, Place::Paragraph { number: 4 });
     }
 
     #[test]

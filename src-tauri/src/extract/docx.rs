@@ -11,7 +11,7 @@ use quick_xml::events::Event;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use super::{ExtractError, Extractor, Page, PageKind};
+use super::{ExtractError, Extractor, Page, Place};
 
 const VERSION: u32 = 1;
 
@@ -178,8 +178,7 @@ fn parse_paragraphs(xml: &str) -> Result<Vec<Page>, ExtractError> {
         .filter(|text| !text.trim().is_empty())
         .zip(1..)
         .map(|(text, number)| Page {
-            number,
-            kind: PageKind::Paragraph,
+            place: Place::Paragraph { number },
             text,
         })
         .collect();
@@ -209,8 +208,7 @@ mod tests {
             .iter()
             .zip(1..)
             .map(|(text, number)| Page {
-                number,
-                kind: PageKind::Paragraph,
+                place: Place::Paragraph { number },
                 text: text.to_string(),
             })
             .collect();
