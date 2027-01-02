@@ -19,7 +19,7 @@ function setup(selected: () => number | null = () => null) {
     emit: (next) => (state = next(state)),
   });
   const request = async (query: string) => {
-    session.request(query, null);
+    session.request(query);
     await vi.advanceTimersByTimeAsync(150);
   };
   const answer = async (i: number, r: SearchResult) => {
@@ -33,13 +33,13 @@ function setup(selected: () => number | null = () => null) {
 
 test("dizin olayı açık sorguyu yeniden çalıştırır, sonuç ekrandan silinmez", async () => {
   const s = createSearchSession({
-    search: (query, kind) => search(query, kind, 200),
+    search: (query) => search(query, null, 200),
     selectedId: () => null,
     emit: (next) => (state = next(state)),
   });
   let state: SearchState = EMPTY;
-  const stop = await onIndexChanged(() => s.request("tazminat", null));
-  s.request("tazminat", null);
+  const stop = await onIndexChanged(() => s.request("tazminat"));
+  s.request("tazminat");
   await vi.advanceTimersByTimeAsync(150);
   const before = state.result!.total;
 
@@ -81,8 +81,8 @@ test("kullanıcının seçtiği sonuç korunur; listeden düşerse ilkine geçil
 test("yazarken gelen olay yeni sorgunun yanıtını ezmez", async () => {
   const t = setup();
   await t.request("kir");
-  t.session.request("kira", null); // kullanıcı yazdı
-  t.session.request("kira", null); // hemen ardından dizin olayı
+  t.session.request("kira"); // kullanıcı yazdı
+  t.session.request("kira"); // hemen ardından dizin olayı
   await vi.advanceTimersByTimeAsync(150);
   expect(t.calls.map((c) => c.query)).toEqual(["kir", "kira"]);
   await t.answer(1, result(2));

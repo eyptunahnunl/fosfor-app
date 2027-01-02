@@ -10,6 +10,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümler [
 
 ### Değişti
 
+- Yeni, sade görünüm: ortada büyük bir arama kutusu; seçtiğiniz belge listede olduğu yerde açılır ve kelimenin geçtiği cümleleri gösterir
+- Açık, koyu veya sistemle aynı görünüm Ayarlar'dan seçilebilir
+- Dosya türü süzgeci kaldırıldı; okunamayan belgeler artık Ayarlar'dan ve sonuçsuz aramanın altından açılıyor, nedenine göre gruplanmış olarak ve ne yapabileceğinizle birlikte gösteriliyor
 - Belgeler değişince açık arama, okunamayan dosyalar ve klasör sayıları kendiliğinden yenilenir; seçili sonuç ve kaydırma konumu korunur
 - Pencere yeniden öne gelince klasörler yeniden taranır (en çok dakikada bir)
 

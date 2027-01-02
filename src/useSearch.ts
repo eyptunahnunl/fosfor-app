@@ -1,5 +1,6 @@
 import { KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addRecentSearch, openFile, revealFile, ScanStatus, search, SearchResult } from "./api";
+import { openFile, revealFile, ScanStatus, search, SearchResult } from "./api";
+import { rememberSearch } from "./homeData";
 import { createSearchSession, EMPTY, SearchState, shownHit } from "./searchSession";
 import { moveSelection } from "./text";
 import { useIndexVersion } from "./useIndex";
@@ -23,14 +24,17 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   const selection = useRef(selectedId);
   selection.current = selectedId;
   // Liste yenilenirken en üstte görünen satır; yenilemeden sonra aynı yerde tutulur.
-  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const anchor = useRef<{ id: string; top: number; query: string } | null>(null);
+  const shownQuery = useRef(state.query);
+  shownQuery.current = state.query;
 
   const [session] = useState(() =>
     createSearchSession({
-      search: (query, kind) => search(query, kind, LIMIT),
+      search: (query) => search(query, null, LIMIT),
       selectedId: () => selection.current,
       emit: (next) => {
-        anchor.current = topRow(list.current);
+        const row = topRow(list.current);
+        anchor.current = row && { ...row, query: shownQuery.current };
         setState(next);
       },
     }),
@@ -60,14 +64,15 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   // Gizliyken aranmaz; dönünce `active` değiştiği için yenilenir.
   useEffect(() => {
     if (!active) return;
-    session.request(query, null);
+    session.request(query);
     return session.cancel;
   }, [session, query, active, scan?.state, indexVersion]);
 
   useLayoutEffect(() => {
     const saved = anchor.current;
     const row = saved && document.getElementById(saved.id);
-    if (saved && row && list.current) {
+    // Yalnızca aynı sorgunun yenilenmesinde; yeni sorgunun listesi serbest kalır.
+    if (saved && saved.query === state.query && row && list.current) {
       list.current.scrollTop += row.getBoundingClientRect().top - saved.top;
     }
     anchor.current = null;
@@ -76,7 +81,7 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   const total = state.result?.total ?? 0;
   useEffect(() => {
     if (total === 0) return;
-    const timer = setTimeout(() => remember(state.query, total), REMEMBER_MS);
+    const timer = setTimeout(() => rememberSearch(state.query, total), REMEMBER_MS);
     return () => clearTimeout(timer);
   }, [state.query, total]);
 
@@ -89,7 +94,7 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
   }
 
   function open(fileId: number) {
-    if (total > 0) remember(state.query, total);
+    if (total > 0) rememberSearch(state.query, total);
     run(openFile(fileId));
   }
 
@@ -132,12 +137,12 @@ export function useSearch(active: boolean, scan: ScanStatus | null) {
     searchFor,
     handleKeys,
     home: !query.trim(), // sorgu yazılmamış: başlangıç görünümü
+    // Kaydırılmış liste yenileniyor: satırlar olduğu yerde kalacak.
+    holding: () => anchor.current?.query === state.query,
   };
 }
 
 export type Search = ReturnType<typeof useSearch>;
-
-const remember = (query: string, total: number) => void addRecentSearch(query.trim(), total).catch(() => {});
 
 // Liste en üstteyse null döner: yeni sonuçlar görünsün.
 function topRow(pane: HTMLElement | null) {

@@ -36,10 +36,6 @@ export function whereLabel({ page, paragraph }: Pick<Snippet, "page" | "paragrap
   return "";
 }
 
-const dateFormat = new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
-
-export const dateLabel = (ms: number) => dateFormat.format(ms);
-
 // Yukarı/aşağı tuşlarıyla seçim; listenin uçlarında durur.
 export function moveSelection(index: number, delta: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index + delta));

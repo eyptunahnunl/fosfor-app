@@ -42,9 +42,9 @@ function SearchScreen({ active, scan, updater, onSettings, onUnreadable }: Props
               role="combobox"
               aria-label="Belgelerde ara"
               aria-haspopup="grid"
-              aria-controls="results"
-              aria-expanded={hits.length > 0}
-              aria-activedescendant={selected ? rowId(selected.fileId) : undefined}
+              aria-controls={!home && hits.length > 0 ? "results" : undefined}
+              aria-expanded={!home && hits.length > 0}
+              aria-activedescendant={!home && selected ? rowId(selected.fileId) : undefined}
               autoComplete="off"
               spellCheck={false}
               placeholder="Belgelerin içinde ara"
@@ -69,8 +69,9 @@ function SearchScreen({ active, scan, updater, onSettings, onUnreadable }: Props
           <Home data={homeData} scan={scan} search={search} onUnreadable={onUnreadable} />
         ) : (
           <div className="column">
-            <p className="count" role="status">
-              {state.result && hits.length > 0 && summary(state.result)}
+            <p className="count">
+              {/* Sürekli değişen tarama sayısı ekran okuyucuya duyurulmaz. */}
+              <span role="status">{state.result && hits.length > 0 && summary(state.result)}</span>
               {scanning && ` Tarama sürüyor, ${scanMessage(scan)}`}
             </p>
             {state.error ? (

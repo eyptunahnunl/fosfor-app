@@ -26,7 +26,7 @@ Bilgisayarınızdaki Word (.docx), metinli PDF ve UDF belgelerinin içinde kelim
 
 1. **Klasörlerinizi seçin.** İlk açılışta Masaüstü, Belgeler ve İndirilenler işaretli gelir. Başka klasör de ekleyebilirsiniz. Alt klasörler de taranır.
 2. **Taramayı başlatın.** Program belgeleri bir kez okur. Belge sayısı çoksa bu biraz sürebilir.
-3. **Kelimeyi yazın.** Soldan belgeyi seçin, sağda kelimenin geçtiği cümleleri görün. Belgeyi açmak için **Aç**'a basın.
+3. **Kelimeyi yazın.** Listeden belgeyi seçin; kelimenin geçtiği cümleler altında açılır. Belgeyi açmak için **Belgeyi aç**'a basın.
 
 Aramada bilmeniz gerekenler:
 
@@ -36,7 +36,7 @@ Aramada bilmeniz gerekenler:
 - Bir ifadeyi aynen aramak için tırnak kullanın: `"kira bedeli"`. Tırnak içinde ek almış hâller bulunmaz.
 - Klavyeyle de kullanabilirsiniz: yukarı ve aşağı oklarla seçin, Enter ile açın.
 
-Program açıkken eklediğiniz, değiştirdiğiniz veya sildiğiniz belgeler birkaç saniye içinde aramaya yansır; her açılışta da klasörler yeniden denetlenir. Ağ sürücüsü gibi değişikliği bildirmeyen yerlerde bu en çok 15 dakika sürebilir; beklemek istemezseniz **Ayarlar → Yeniden tara**'ya basın.
+Program açıkken eklediğiniz, değiştirdiğiniz veya sildiğiniz belgeler birkaç saniye içinde aramaya yansır; her açılışta da klasörler yeniden denetlenir. Ağ sürücüsü gibi değişikliği bildirmeyen yerlerde bu en çok 15 dakika sürebilir; beklemek istemezseniz **Ayarlar → Yeniden tara**'ya basın. Ayarlar, sağ üstteki simgedir; görünümü (açık veya koyu) de oradan seçebilirsiniz.
 
 ### Taranmış belgeler ve okunamayan dosyalar
 
@@ -44,7 +44,7 @@ Taranmış bir PDF aslında sayfanın fotoğrafıdır. Fosfor içindeki yazıyı
 
 Yalnızca bulutta duran OneDrive veya iCloud dosyaları da böyledir. Fosfor bunları indirmez. Dosyayı bilgisayarınıza indirdiğinizde kendiliğinden okunur; okunmazsa **Ayarlar → Yeniden tara**'ya basın.
 
-İçi okunamayan dosyalar ayrı bir listede durur. Arama ekranının altındaki **“… dosya okunamadı”** bağlantısına basın. Listede her dosyanın nedeni yazar: parola korumalı, bozuk, taranmış, erişilemiyor veya yalnızca bulutta.
+İçi okunamayan dosyalar ayrı bir listede durur. **Ayarlar** içindeki **Nedenlerini gör** bağlantısına basın. Dosyalar nedenine göre gruplanır: parola korumalı, bozuk, taranmış, erişilemiyor veya yalnızca bulutta.
 
 ## Gizlilik
 

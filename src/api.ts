@@ -75,7 +75,7 @@ export interface AvailableUpdate {
   install(onProgress: (percent: number | null) => void): Promise<void>;
 }
 
-// --- Tasarım önerisi: Rust tarafında henüz olmayan komutların tipleri ---
+// Başlangıç görünümünün tipleri
 
 export interface RecentSearch {
   query: string;
@@ -106,7 +106,7 @@ interface Commands {
   scan_start(): Promise<void>;
   scan_status(): Promise<ScanStatus>;
   list_unreadable(): Promise<UnreadableFile[]>;
-  // Aşağıdakiler Rust tarafında henüz yok.
+  // Aşağıdakiler Rust tarafında henüz yok (issue #68); bkz. homeData.ts.
   recent_searches(): Promise<RecentSearch[]>;
   add_recent_search(args: RecentSearch): Promise<void>;
   clear_recent_searches(): Promise<void>;
@@ -384,7 +384,7 @@ export function fakeIndexChanged() {
   });
   indexListeners.forEach((listener) => listener());
 }
-if (typeof window !== "undefined") Object.assign(window, { fakeIndexChanged });
+if (typeof window !== "undefined" && !isTauri()) Object.assign(window, { fakeIndexChanged });
 
 // Hata durumunu denemek için arama kutusuna "hata" yazın.
 const fakeCommands: Commands = {

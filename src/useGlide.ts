@@ -2,11 +2,12 @@ import { RefObject, useLayoutEffect, useRef } from "react";
 
 // Yer değiştiren satırları yeni yerine kaydırır: satır önce eski yerinde çizilir, sonra
 // yalnızca `transform` ile yerine gelir. Ekranda görünmeyen satırlar canlandırılmaz.
-export function useGlide(list: RefObject<HTMLElement | null>, when: unknown[]) {
+// `hold` true dönerse kaydırma satırları yerinde tutacaktır; canlandırma yapılmaz.
+export function useGlide(list: RefObject<HTMLElement | null>, when: unknown[], hold: () => boolean) {
   const before = useRef(new Map<string, number>());
 
   useLayoutEffect(() => {
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = hold() || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const now = new Map<string, number>();
     const moves: [HTMLElement, number][] = [];
     for (const row of list.current?.children ?? []) {

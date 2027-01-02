@@ -44,7 +44,7 @@ function SettingsScreen({ scan, updater: { update, check, install }, onBack, onU
             <span className="grow end">Kaldırmak dosyaları silmez.</span>
           </div>
           {scanning && (
-            <div className="line" role="status">
+            <div className="line">
               <Progress scan={scan} />
               <span className="side">{scanMessage(scan)}</span>
             </div>

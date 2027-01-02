@@ -12,7 +12,7 @@ function ResultList({ search }: { search: Search }) {
   const { hits, selected, select, open, handleKeys } = search;
   const rows = useRef<HTMLUListElement>(null);
   const selectedId = selected?.fileId ?? null;
-  useGlide(rows, [selectedId, hits]);
+  useGlide(rows, [selectedId, hits], search.holding);
 
   useLayoutEffect(() => {
     if (selectedId !== null) document.getElementById(rowId(selectedId))?.scrollIntoView({ block: "nearest" });
@@ -63,7 +63,7 @@ function ResultList({ search }: { search: Search }) {
 // Arama yanıtındaki cümleler hemen görünür; kalanı istenince alınır. Böylece liste
 // kendiliğinden zıplamaz.
 function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
-  const [all, setAll] = useState<Snippet[] | null>(null);
+  const [all, setAll] = useState<{ query: string; snippets: Snippet[] } | null>(null);
   const [wanted, setWanted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = search.state.query;
@@ -74,7 +74,7 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
     preview(hit.fileId, query).then(
       (snippets) => {
         if (stale) return;
-        setAll(snippets);
+        setAll({ query, snippets });
         setError(null);
       },
       (reason) => !stale && setError(String(reason)),
@@ -84,7 +84,8 @@ function Opened({ hit, search }: { hit: SearchHit; search: Search }) {
     };
   }, [wanted, hit.fileId, hit.modifiedMs, query]); // belge değiştiyse cümleler yeniden alınır
 
-  const snippets = (wanted && all) || hit.snippets;
+  // Eski sorgunun cümleleri yenisinin altında görünmesin.
+  const snippets = all?.query === query ? all.snippets : hit.snippets;
   const shown = hit.snippets.reduce((sum, s) => sum + s.highlights.length, 0);
 
   return (

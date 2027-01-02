@@ -1,34 +1,21 @@
 import { useEffect, useState } from "react";
-import {
-  clearRecentSearches,
-  indexSummary,
-  IndexSummary,
-  RecentFile,
-  recentFiles,
-  RecentSearch,
-  recentSearches,
-  ScanStatus,
-} from "./api";
+import { ScanStatus } from "./api";
+import { forgetSearches, loadHome, NO_HOME } from "./homeData";
 import { useIndexVersion } from "./useIndex";
 
-// Başlangıç görünümünün verisi. Bu komutlar Rust tarafında henüz yok; hata verirlerse
-// ilgili bölüm gösterilmez.
+// Başlangıç görünümünün verisi; görünür oldukça ve dizin değişince yenilenir.
 export function useHome(visible: boolean, scan: ScanStatus | null) {
-  const [searches, setSearches] = useState<RecentSearch[]>([]);
-  const [files, setFiles] = useState<RecentFile[]>([]);
-  const [index, setIndex] = useState<IndexSummary | null>(null);
+  const [data, setData] = useState(NO_HOME);
   const indexVersion = useIndexVersion();
 
   useEffect(() => {
     if (!visible) return;
-    recentSearches().then(setSearches, () => {});
-    recentFiles().then(setFiles, () => {});
-    indexSummary().then(setIndex, () => {});
+    loadHome((part) => setData((current) => ({ ...current, ...part })));
   }, [visible, scan?.state, indexVersion]);
 
-  const forget = () => clearRecentSearches().then(() => setSearches([]), () => {});
+  const forget = () => forgetSearches(() => setData((current) => ({ ...current, searches: [] })));
 
-  return { searches, files, index, forget };
+  return { ...data, forget };
 }
 
 export type Home = ReturnType<typeof useHome>;

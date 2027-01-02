@@ -51,7 +51,16 @@ function Home({ data: { searches, files, index, forget }, scan, search, onUnread
                   </li>
                 ))}
               </ul>
-              <button type="button" className="text forget" onClick={forget}>Son aramaları sil</button>
+              <button
+                type="button"
+                className="text forget"
+                onClick={() => {
+                  search.input.current?.focus(); // düğme kaybolunca odak boşa düşmesin
+                  forget();
+                }}
+              >
+                Son aramaları sil
+              </button>
             </section>
           )}
           {files.length > 0 && (
@@ -75,7 +84,7 @@ function Home({ data: { searches, files, index, forget }, scan, search, onUnread
       {search.actionError && <p className="error" role="alert">{search.actionError}</p>}
 
       {scan?.state === "scanning" ? (
-        <div className="ready" role="status">
+        <div className="ready">
           <Progress scan={scan} />
           <p>Belgeler okunuyor, {scanMessage(scan)} Şimdiden arayabilirsiniz.</p>
         </div>
