@@ -20,10 +20,15 @@ use crate::snippet::{Snippet, find_matches, snippets};
 const SEARCH_SNIPPETS: usize = 3;
 /// Önizlemede gösterilen en çok parça. Binlerce eşleşme arayüzü yavaşlatır.
 const PREVIEW_SNIPPETS: usize = 500;
+/// Saklanan en çok son arama ve son açılan belge.
+const RECENT_SEARCHES: usize = 8;
+const RECENT_FILES: usize = 8;
+/// Bundan uzun sorgu (yanlışlıkla yapıştırılmış bir metin) son aramalara yazılmaz.
+const LONGEST_RECENT_QUERY: usize = 200;
 
 /// Şemayı bir sürüm ileri taşıyan SQL'ler, sırayla. İlki 0'dan 1'e geçirir.
 /// Yayımlanmış bir adım değiştirilmez; yeni değişiklik sona yeni adım olarak eklenir.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 /// - `files.unreadable_reason` boşsa (NULL) dosya dizinlenmiştir, doluysa okunamamıştır.
 /// - `*_fts` tabloları aramayı yapar. `content=''` metnin kopyasını saklamaz, yalnızca
@@ -88,6 +93,28 @@ CREATE TABLE reading (
     extractor_version INTEGER NOT NULL
 );
 CREATE INDEX reading_folder ON reading(folder_id);
+";
+
+/// Başlangıç ekranı.
+/// - `recent_searches`: `key` sadeleştirilmiş sorgudur, aynı arama iki kez durmaz.
+///   Yeni satır en büyük `id`yi alır; sıra ondan gelir.
+/// - `recent_files`: dosya dizinden düşünce satırı da silinir (`ON DELETE CASCADE`).
+/// - `last_scan`: tek satırlık tablo.
+const SCHEMA_V3: &str = "
+CREATE TABLE recent_searches (
+    id    INTEGER PRIMARY KEY,
+    key   TEXT NOT NULL UNIQUE,
+    query TEXT NOT NULL,
+    total INTEGER NOT NULL
+);
+CREATE TABLE recent_files (
+    file_id   INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    opened_ms INTEGER NOT NULL
+);
+CREATE TABLE last_scan (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    finished_ms INTEGER NOT NULL
+);
 ";
 
 #[derive(Debug)]
@@ -771,6 +798,151 @@ impl Index {
     }
 }
 
+/// Alanlar docs/ARCHITECTURE.md içindeki `RecentSearch` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecentSearch {
+    pub query: String,
+    /// Arandığında bulunan belge sayısı.
+    pub total: u64,
+}
+
+/// Alanlar docs/ARCHITECTURE.md içindeki `RecentFile` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFile {
+    pub file_id: i64,
+    pub path: String,
+    pub name: String,
+    pub kind: DocKind,
+    pub opened_ms: i64,
+}
+
+/// Alanlar docs/ARCHITECTURE.md içindeki `IndexSummary` ile aynıdır.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexSummary {
+    /// Okunamayanlar dahil: onlar da adlarıyla aranır.
+    pub indexed: u64,
+    pub unreadable: u64,
+    /// Son tamamlanan tam tarama; hiç olmadıysa `None`.
+    pub last_scan_ms: Option<i64>,
+}
+
+// Başlangıç ekranının sorguları. Sorgular müvekkil bilgisi içerebilir: günlüğe ve hata
+// metnine yazılmaz. SQLite hataları bağlanan değerleri içermez.
+impl Index {
+    /// Aramayı listenin başına yazar. Aranacak kelimesi olmayan sorgu yazılmaz.
+    pub fn add_recent_search(&mut self, query: &str, total: u64) -> Result<(), IndexError> {
+        let query = query.trim();
+        if parse_query(query).is_empty() || query.chars().count() > LONGEST_RECENT_QUERY {
+            return Ok(());
+        }
+        // "Kıdem  Tazminatı" ile "kidem tazminati" aynı aramadır.
+        let key = searchable(query)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let tx = self.conn.transaction()?;
+        // Eskisi silinip yeniden eklenir: en yeni `id`yi alır, yani üste çıkar.
+        tx.execute("DELETE FROM recent_searches WHERE key = ?1", [&key])?;
+        tx.execute(
+            "INSERT INTO recent_searches (key, query, total) VALUES (?1, ?2, ?3)",
+            params![key, query, total],
+        )?;
+        tx.execute(
+            "DELETE FROM recent_searches WHERE id NOT IN
+                (SELECT id FROM recent_searches ORDER BY id DESC LIMIT ?1)",
+            [RECENT_SEARCHES],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// En yeni başta.
+    pub fn recent_searches(&self) -> Result<Vec<RecentSearch>, IndexError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT query, total FROM recent_searches ORDER BY id DESC")?;
+        let searches = statement
+            .query_map([], |row| {
+                Ok(RecentSearch {
+                    query: row.get(0)?,
+                    total: row.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(searches)
+    }
+
+    /// Son aramaları diskte iz bırakmadan siler. `secure_delete` silinen yerin üstüne
+    /// yazar; eski kopyalar WAL dosyasında kaldığı için o da ana dosyaya işlenip boşaltılır.
+    /// Dizin o sırada meşgulse boşaltma program kapanırken olur.
+    pub fn clear_recent_searches(&self) -> Result<(), IndexError> {
+        self.conn.execute("DELETE FROM recent_searches", [])?;
+        // Bu PRAGMA bir sonuç satırı döndürür; bu yüzden `query_row`.
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
+    /// Belgenin açıldığını yazar. Dizinde olmayan kimlik hatadır.
+    pub fn record_opened(&self, file_id: i64, now_ms: i64) -> Result<(), IndexError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO recent_files (file_id, opened_ms) VALUES (?1, ?2)",
+            params![file_id, now_ms],
+        )?;
+        self.conn.execute(
+            "DELETE FROM recent_files WHERE file_id NOT IN
+                (SELECT file_id FROM recent_files ORDER BY opened_ms DESC LIMIT ?1)",
+            [RECENT_FILES],
+        )?;
+        Ok(())
+    }
+
+    /// En son açılan başta.
+    pub fn recent_files(&self) -> Result<Vec<RecentFile>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT files.id, files.path, files.name, files.kind, recent_files.opened_ms
+             FROM recent_files JOIN files ON files.id = recent_files.file_id
+             ORDER BY recent_files.opened_ms DESC",
+        )?;
+        let files = statement
+            .query_map([], |row| {
+                Ok(RecentFile {
+                    file_id: row.get(0)?,
+                    path: row.get(1)?,
+                    name: row.get(2)?,
+                    kind: row.get(3)?,
+                    opened_ms: row.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(files)
+    }
+
+    pub fn set_last_scan(&self, finished_ms: i64) -> Result<(), IndexError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO last_scan (id, finished_ms) VALUES (1, ?1)",
+            [finished_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn summary(&self) -> Result<IndexSummary, IndexError> {
+        let counts = self.counts()?;
+        let last_scan_ms = self
+            .conn
+            .query_row("SELECT finished_ms FROM last_scan", [], |row| row.get(0))
+            .optional()?;
+        Ok(IndexSummary {
+            indexed: counts.indexed + counts.unreadable,
+            unreadable: counts.unreadable,
+            last_scan_ms,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -879,13 +1051,114 @@ mod tests {
 
         let mut index = Index::prepare(conn).unwrap();
 
-        assert_eq!(user_version(&index.conn), 2);
+        assert_eq!(user_version(&index.conn), MIGRATIONS.len());
         let hits = index.search("sozlesme", None, 10).unwrap().hits;
         assert_eq!((hits.len(), hits[0].file_id), (1, 5));
         // Yeni tablo kullanılabiliyor.
         index.mark_reading(&file(1, "/belgeler/b.docx")).unwrap();
         index.fail_unfinished().unwrap();
         assert_eq!(index.list_unreadable().unwrap()[0].name, "b.docx");
+    }
+
+    // 0.1.x dizini: şema 2.
+    #[test]
+    fn version_2_database_is_migrated_with_its_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(SCHEMA_V2).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 2;
+             INSERT INTO folders VALUES (1, '/belgeler');
+             INSERT INTO files VALUES (5, 1, '/belgeler/a.docx', 'a.docx', 'docx', 10, 1000, 1, NULL);",
+        )
+        .unwrap();
+
+        let mut index = Index::prepare(conn).unwrap();
+
+        assert_eq!(user_version(&index.conn), 3);
+        assert_eq!(index.summary().unwrap().indexed, 1);
+        assert_eq!(index.summary().unwrap().last_scan_ms, None);
+        index.record_opened(5, 7).unwrap();
+        index.add_recent_search("kira", 1).unwrap();
+        index.set_last_scan(9).unwrap();
+        assert_eq!(index.recent_files().unwrap()[0].name, "a.docx");
+        assert_eq!(index.recent_searches().unwrap()[0].query, "kira");
+        assert_eq!(index.summary().unwrap().last_scan_ms, Some(9));
+    }
+
+    fn queries(index: &Index) -> Vec<String> {
+        let searches = index.recent_searches().unwrap();
+        searches.into_iter().map(|s| s.query).collect()
+    }
+
+    #[test]
+    fn recent_searches_are_unique_newest_first_and_limited() {
+        let mut index = Index::open_in_memory().unwrap();
+        for blank in ["", "   ", "\"\"", "...", &"a".repeat(201)] {
+            index.add_recent_search(blank, 1).unwrap();
+        }
+        assert!(queries(&index).is_empty());
+
+        index.add_recent_search("Kıdem  Tazminatı", 2).unwrap();
+        index.add_recent_search("kira", 3).unwrap();
+        index.add_recent_search("  kidem tazminati ", 4).unwrap();
+        assert_eq!(queries(&index), ["kidem tazminati", "kira"]);
+        assert_eq!(index.recent_searches().unwrap()[0].total, 4);
+        // Tırnaklı arama başka bir aramadır.
+        index.add_recent_search("\"kira\"", 1).unwrap();
+        assert_eq!(queries(&index).len(), 3);
+
+        for i in 0..10 {
+            index.add_recent_search(&format!("arama {i}"), 1).unwrap();
+        }
+        let kept = queries(&index);
+        assert_eq!(kept.len(), RECENT_SEARCHES);
+        assert_eq!((&*kept[0], &*kept[7]), ("arama 9", "arama 2"));
+    }
+
+    #[test]
+    fn cleared_searches_do_not_stay_in_any_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dizin.db");
+        let mut index = Index::open(&path).unwrap();
+        // Programdaki gibi ikinci bir bağlantı açık: WAL kendiliğinden silinmez.
+        let other = Index::open(&path).unwrap();
+        index.add_recent_search("Gizlisorgu", 1).unwrap();
+        index.clear_recent_searches().unwrap();
+        assert!(queries(&other).is_empty());
+
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let content = std::fs::read(entry.unwrap().path()).unwrap();
+            let text = String::from_utf8_lossy(&content).to_lowercase();
+            assert!(!text.contains("gizlisorgu"));
+        }
+    }
+
+    #[test]
+    fn recent_files_follow_the_index() {
+        let (mut index, folder) = index_with_folder();
+        let ids: Vec<i64> = (0..10)
+            .map(|i| add(&mut index, folder, &format!("/belgeler/{i}.docx"), &["a"]))
+            .collect();
+        for (time, id) in (1..).zip(&ids) {
+            index.record_opened(*id, time).unwrap();
+        }
+        // Yeniden açılan üste çıkar, ikinci kez yazılmaz.
+        index.record_opened(ids[5], 100).unwrap();
+        let recent = |index: &Index| -> Vec<i64> {
+            let files = index.recent_files().unwrap();
+            files.into_iter().map(|f| f.file_id).collect()
+        };
+        let expected = [5, 9, 8, 7, 6, 4, 3, 2].map(|i| ids[i]);
+        assert_eq!(recent(&index), expected);
+        assert!(index.record_opened(999, 101).is_err());
+
+        // Yeniden okunan dosya listede kalır, dizinden düşen çıkar.
+        add(&mut index, folder, "/belgeler/5.docx", &["b"]);
+        index.remove_file(ids[9]).unwrap();
+        assert_eq!(recent(&index)[..2], [ids[5], ids[8]]);
+        index.remove_folder(folder).unwrap();
+        assert!(recent(&index).is_empty());
     }
 
     #[test]
