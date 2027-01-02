@@ -36,13 +36,13 @@ Aramada bilmeniz gerekenler:
 - Bir ifadeyi aynen aramak için tırnak kullanın: `"kira bedeli"`. Tırnak içinde ek almış hâller bulunmaz.
 - Klavyeyle de kullanabilirsiniz: yukarı ve aşağı oklarla seçin, Enter ile açın.
 
-Program her açılışta yeni ve değişen belgeleri kendiliğinden okur. Sonradan eklediğiniz veya değiştirdiğiniz belgeler sonuçlarda görünmüyorsa **Ayarlar → Yeniden tara**'ya basın.
+Program açıkken eklediğiniz, değiştirdiğiniz veya sildiğiniz belgeler birkaç saniye içinde aramaya yansır; her açılışta da klasörler yeniden denetlenir. Ağ sürücüsü gibi değişikliği bildirmeyen yerlerde bu en çok 15 dakika sürebilir; beklemek istemezseniz **Ayarlar → Yeniden tara**'ya basın.
 
 ### Taranmış belgeler ve okunamayan dosyalar
 
 Taranmış bir PDF aslında sayfanın fotoğrafıdır. Fosfor içindeki yazıyı okuyamaz. Bu belgeleri yalnızca **dosya adıyla** bulur.
 
-Yalnızca bulutta duran OneDrive veya iCloud dosyaları da böyledir. Fosfor bunları indirmez. Dosyayı bilgisayarınıza indirdikten sonra **Ayarlar → Yeniden tara**'ya basın.
+Yalnızca bulutta duran OneDrive veya iCloud dosyaları da böyledir. Fosfor bunları indirmez. Dosyayı bilgisayarınıza indirdiğinizde kendiliğinden okunur; okunmazsa **Ayarlar → Yeniden tara**'ya basın.
 
 İçi okunamayan dosyalar ayrı bir listede durur. Arama ekranının altındaki **“… dosya okunamadı”** bağlantısına basın. Listede her dosyanın nedeni yazar: parola korumalı, bozuk, taranmış, erişilemiyor veya yalnızca bulutta.
 
@@ -87,7 +87,7 @@ Fosfor is a free, open source desktop app that searches inside the Word (.docx),
 
 **Download:** get the [latest release](https://github.com/eyptunahnunl/fosfor-app/releases/latest): `x64-setup.exe` for Windows, `.dmg` for macOS 13 or later, `.AppImage` or `.deb` for Linux. The packages are not yet signed with Microsoft or Apple certificates, so you will see a warning on first launch. On Windows choose "More info", then "Run anyway". On macOS try to open the app once, then choose "Open Anyway" under System Settings → Privacy & Security.
 
-**Usage:** pick your folders, start the scan, type a word. You don't need Turkish letters (`sozlesme` finds `Sözleşmesi`), words match from their beginning, and quotes search for an exact phrase. Press **Yeniden tara** (rescan) in the settings if new or changed documents don't show up. Scanned PDFs and cloud-only OneDrive or iCloud files (never downloaded by the app) are found by file name only. Files that can't be read (password protected, broken, scanned, inaccessible, cloud-only) are listed separately.
+**Usage:** pick your folders, start the scan, type a word. You don't need Turkish letters (`sozlesme` finds `Sözleşmesi`), words match from their beginning, and quotes search for an exact phrase. Documents you add, change or delete while the program is open show up in search within a few seconds; **Yeniden tara** (rescan) in the settings forces a check.
 
 **Privacy:** document contents, file names and paths never leave your computer. There is no telemetry; the network is used only for updates. Documents are only ever read. The search index **contains the text of your documents** and is stored in the app's local data folder (`com.tunadev.fosfor`). We recommend disk encryption (BitLocker, FileVault). Uninstalling the app may leave that folder behind.
 
